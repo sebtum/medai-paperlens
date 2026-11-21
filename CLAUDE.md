@@ -89,7 +89,7 @@ Streamlit UI → FastAPI Backend → LangGraph Workflow
                                            → Citation-grounded response
 ```
 
-### Current implementation (Phase 10 built, verify pending)
+### Current implementation (through Phase 10)
 
 **API layer**
 - `app/main.py` — FastAPI app factory; manages the active LLM provider's lifespan via `make_llm_provider()`; mounts `health_router`, `model_router`, and `query_router`; registers `UnsafeQueryError` exception handler.
@@ -161,7 +161,7 @@ Do not add the next layer until the current one is stable:
 4. ~~Streamlit UI~~ ✓
 5. ~~Docker Compose for full-stack local run~~ ✓
 
-Phases 7–11 (streaming, full-text ingestion, retrieval eval, rerank/hybrid, generation eval) are ordered in [`docs/roadmap.md`](docs/roadmap.md). Phase 7 (streaming) is merged (PR #11). Phase 8 (full-text ingestion) is merged (PR #12). Phase 9 (retrieval evaluation) is merged (PR #13; ADR-0023/0024/0025; the BGE query prefix is the new default). Phase 10 (rerank and hybrid) is built on branch `phase-10-rerank-hybrid` and awaits its Verify stage: the MiniLM reranker is on by default (retrieve 20, keep 5; ADR-0026), hybrid search and smaller chunks were measured and not adopted (ADR-0028, Proposed); next is Phase 11. Write each phase's ADRs during that phase's planning, not in advance.
+Phases 7–11 (streaming, full-text ingestion, retrieval eval, rerank/hybrid, generation eval) are ordered in [`docs/roadmap.md`](docs/roadmap.md). Phase 7 (streaming) is merged (PR #11). Phase 8 (full-text ingestion) is merged (PR #12). Phase 9 (retrieval evaluation) is merged (PR #13; ADR-0023/0024/0025; the BGE query prefix is the new default). Phase 10 (rerank and hybrid) is merged (PR #14, verified: Codex review, security review and code review; ADR-0026/0028): the MiniLM reranker is on by default (retrieve 20, keep 5; ADR-0026), hybrid search and smaller chunks were measured and not adopted (ADR-0028, Proposed); next is Phase 11. Open from Phase 10: LangSmith sync of the golden set (hash `0c62886fd489`) and the owner review of ADR-0028. Write each phase's ADRs during that phase's planning, not in advance.
 
 ### Working process
 
