@@ -31,7 +31,8 @@ it; an unknown value raises a clear `ValueError` rather than silently falling
 back to Ollama.
 
 Gemini access lives in `app/llm/gemini.py` (`GeminiClient`), constructed via
-`make_gemini_client()` reading `GEMINI_MODEL` (default `gemini-2.5-flash`) and
+`make_gemini_client()` reading `GEMINI_MODEL` (default `gemini-3.5-flash-lite`, see the Phase 11
+addendum; it was `gemini-2.5-flash` when this ADR was written) and
 `GEMINI_API_KEY`. The `google-genai` SDK stays an optional dependency
 (`pyproject.toml`'s `gemini` extra) and is imported lazily inside
 `GeminiClient.__aenter__`, so `app/` still imports cleanly without it installed.
@@ -103,3 +104,9 @@ Negative:
 - Re-verify the "free-tier data use" and rate-limit claims above against each
   provider's current terms before relying on them for anything beyond
   development-time comparison — these change every few months.
+
+## Addendum (Phase 11, 2026-11-22): default model changed
+
+- The default `GEMINI_MODEL` is now `gemini-3.5-flash-lite`. `gemini-2.5-flash` is deprecated: from 2026-12-01 Google routes its calls to `gemini-3.5-flash-lite`.
+- Why flash-lite and not Flash: on the owner's free tier (AI Studio dashboard, 2026-11-21) `gemini-3.8-flash` and `gemini-3.6-flash` allow 20 calls a day, flash-lite models allow 500 a day and 15 a minute. `GEMINI_MODEL` can still name a Flash model.
+- `GeminiClient` also implements `generate_structured` (JSON schema output) and passes `temperature` through. Gemini is used as the answer judge in Phase 11; that role is recorded in its own ADR (judge model, rubric and calibration).

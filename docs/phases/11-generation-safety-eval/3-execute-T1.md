@@ -51,8 +51,8 @@ Details: the key was loaded from `.env` by python-dotenv and was never printed. 
 
 - The local `.env` has `GEMINI_MODEL=gemini-2.5-flash-lite` (an older flash-lite name). It overrides the new default for the app and for the eval rewrite. I did not edit `.env`. Change it to `gemini-3.5-flash-lite` (or delete the line) before the judge runs, otherwise the app generator uses the old model. The judge task names its model explicitly, so it is not affected.
 - Other places that still say `gemini-2.5-flash`, in files I do not own. They are for the docs task:
-  - `docs/adr/0016-optional-hosted-llm-provider.md` line 34 (ADR; probably add an addendum rather than rewrite).
-  - `plan_llm_model_decision.md` lines 130 and 156 (root plan file, not to be edited).
+  - `docs/adr/0016-optional-hosted-llm-provider.md` line 34: done by the orchestrator (default updated, short addendum added at the end). Details: the ADR keeps its original text; the addendum records the new default and why.
+  - `plan_llm_model_decision.md` lines 130 and 156: left as is on purpose. It is an old root plan file kept as history (it describes the state when it was written).
   - `docs/phases/11-generation-safety-eval/1-discuss.md` and `2-plan.md` (history, deliberately mention it).
   - `README.md` and `CLAUDE.md`: no match found for this name.
 
