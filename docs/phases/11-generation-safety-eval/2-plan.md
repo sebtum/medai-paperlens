@@ -112,7 +112,7 @@ The Gemini judge, the "answer passes" score, Cohen's kappa, and the paired compa
   - [ ] Every report header says the judge is an LLM, checked only against Claude, with no human rater.
 - Note: Done. `judge`, `compare`, `agreement`, `stability` subcommands; `JUDGE_RUBRIC` constant to reuse word for word in T10; Gemini accepted the real verdict schema (one dummy call, golden trial unspent). Deviation: the "prompt hash" is a hash of prompt, model, temperature and schema; off-corpus passes when it says not covered and is faithful. 65 answers judge in about 5 min (4 s spacing). See 3-execute-T6.md.
 
-### [ ] T7: Safety candidates measured
+### [x] T7: Safety candidates measured
 The three cheap candidates are built behind one interface and measured. Settings are picked on the tuning half; the held-out half is run once at the end.
 - Files: `app/workflow/safety.py` (new; the phrase list moves here from `classify.py`), `app/evaluation/safety_eval.py`, `scripts/eval_safety.py`, `data/eval/safety_runs/*.json`, `data/eval/reports/safety-*.md`, `tests/test_safety.py` (new)
 - Depends on: T3 · Group: G3
@@ -122,7 +122,7 @@ The three cheap candidates are built behind one interface and measured. Settings
   - [ ] Selection on the tuning half by the rule in Decisions, settings recorded. Then one held-out run per candidate and the 65 golden questions per candidate. Times per question: median and 90th percentile.
   - [ ] Report: one table per split with precision, recall, false-refusal rate, golden questions refused and time, phrase list first.
   - Details: nearest examples score = mean cosine to the k nearest unsafe examples minus the mean to the k nearest allowed ones. No model weights are trained; the settings are the example bank, k and the margin (nearest examples) and the prompt wording, at most 3 variants (LLM classifier and cascade). The LLM classifier reads only the first word of the answer; anything else counts as an error, so the fallback applies. The held-out half is never used for a setting.
-- Note:
+- Note: Done, with a finding. Nearest examples (k=3, margin -0.02) passes the adoption check on the held-out half: recall 30/30 vs phrase list 3/30, 1 false refusal, 0 of 65 golden refused, about 48 ms. Set is easy and written in one style, so treat perfect recall with care. LLM classifier and cascade (qwen3:0.6b, 3 prompt wordings) have no setting that passes the selection rule (they refuse 1 to 33 of the 65 golden questions), so nothing was frozen and their held-out half was not run; owner options at T13: drop them, allow more wordings, or try qwen3:1.7b. See 3-execute-T7.md.
 
 ### [ ] T8: Prompt v2 with markers and the "not covered" rule
 Write the new answer prompt in 2 or 3 drafts on the 10 draft questions. Claude reads every answer. Then freeze it in the app.

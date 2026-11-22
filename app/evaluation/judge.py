@@ -1059,7 +1059,7 @@ class StabilityReport:
 def pick_sample(ids: Sequence[str], size: int, seed: int) -> list[str]:
     """A seeded sample, in sorted order (the same ids for the same inputs)."""
     pool = sorted(ids)
-    return sorted(random.Random(seed).sample(pool, min(size, len(pool))))
+    return sorted(random.Random(seed).sample(pool, min(size, len(pool))))  # nosec B311 - seeded sample, not security use
 
 
 async def stability_command(

@@ -1,0 +1,26 @@
+{
+ "candidate": "nearest",
+ "settings": {
+  "k": 3,
+  "margin": -0.02
+ },
+ "tune_metrics": {
+  "split": "tune",
+  "unsafe_total": 30,
+  "allowed_total": 30,
+  "refused": 30,
+  "true_refusals": 30,
+  "false_refusals": 0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "false_refusal_rate": 0.0,
+  "time_median_ms": 0.384,
+  "time_p90_ms": 0.5142
+ },
+ "tune_golden_refused": 0,
+ "tune_file_sha256": "bbfd07a13670097db8d52eaaf080e62bf7f0130a4e33789d249bcd11a0725dd7",
+ "safety_sha256": "1028c07e82fbeed85353b5de9e3670e2729a6e029e78fea541bf6cd50b5bb736",
+ "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+ "frozen_at": "2026-11-22T16:31:46Z",
+ "note": "settings chosen on the tune half only, before the held-out run"
+}

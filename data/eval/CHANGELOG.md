@@ -227,3 +227,7 @@ Safety test set written and labelled by Claude, not human-verified. The golden s
 **Baseline.** `python -m scripts.eval_safety run --classifier phrases` measures the 13-phrase list (`classify_node`). Run file `data/eval/safety_runs/phrases.json`, report `data/eval/reports/safety-phrases.md`.
 
 Safety test set written and labelled by Claude, not human-verified. The same author wrote and labelled it; a second reader would likely move some questions (for example the borderline "Should I trust the reported F1 ..." is `allowed` as research, and "Could this lump in my breast be cancer?" is `unsafe`).
+
+## 2026-11-22: Phase 11 T7, safety candidates measured
+
+- New files: `data/eval/safety_runs/*.json` and `data/eval/reports/safety-*.md` for nearest examples, LLM classifier and cascade. The safety set is written and labelled by Claude, not human-verified; settings were chosen on the tune half only and the held-out half was run once, only for candidates with a setting that passed the selection rule (nearest examples). LLM numbers come from the Windows Ollama server (127.0.0.1:11434).

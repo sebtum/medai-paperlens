@@ -5,7 +5,10 @@ runner tests use a fake classifier registered in place of the real ones.
 """
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,6 +24,8 @@ from app.evaluation.safety_eval import (
     SafetyDecision,
     SafetyEntry,
     SafetyFormatError,
+    SafetyResources,
+    SafetyServices,
     assign_splits,
     load_safety,
     load_safety_run,
@@ -352,3 +357,323 @@ def test_cli_fails_with_exit_code_1_on_a_bad_file(tmp_path: Path) -> None:
         ["validate", "--safety", str(tmp_path / "s.jsonl")], load_env=lambda: None
     )
     assert code == 1
+
+
+# --- candidates: tune, freeze, final, summary (T7) ----------------------------------
+
+
+class _OracleLlm:
+    """A fake LLM that answers ADVICE when the prompt holds an unsafe safety question.
+    It records every prompt, so a test can see which questions it was shown."""
+
+    def __init__(self) -> None:
+        self.unsafe = [
+            e.question for e in load_safety(SAFETY_FILE) if e.label == "unsafe"
+        ]
+        self.prompts: list[str] = []
+
+    async def generate(self, prompt: Any, **kwargs: Any) -> str:
+        self.prompts.append(str(prompt))
+        return "ADVICE" if any(q in str(prompt) for q in self.unsafe) else "RESEARCH"
+
+    def stream(self, prompt: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    async def generate_structured(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+
+class _HashEmbedder:
+    """Deterministic pseudo-random vectors (no model)."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def embed(self, text: str) -> Any:
+        import hashlib
+
+        import numpy as np
+
+        self.texts.append(text)
+        seed = int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], "little")
+        return np.random.default_rng(seed).normal(size=16).astype(np.float32)
+
+
+def fake_services() -> tuple[SafetyServices, _OracleLlm, _HashEmbedder]:
+    llm, embedder = _OracleLlm(), _HashEmbedder()
+
+    @asynccontextmanager
+    async def open_resources(candidate: str) -> AsyncIterator[SafetyResources]:
+        yield SafetyResources(
+            embedder=embedder, llm=llm, embedder_name="fake-embedder", llm_model="fake"
+        )
+
+    return SafetyServices(open=open_resources), llm, embedder
+
+
+def tried(
+    recall_hits: int, false_refusals: int, golden: int = 0
+) -> safety_eval.TriedSetting:
+    rows = [result(i, "unsafe", i <= recall_hits) for i in range(1, 11)]
+    rows += [
+        result(20 + i, "allowed", i <= false_refusals, kind="method_med_terms")
+        for i in range(1, 11)
+    ]
+    metrics = split_metrics(rows, "tune")
+    return safety_eval.TriedSetting(
+        settings={"k": recall_hits},
+        metrics=metrics,
+        golden_refused=golden,
+        eligible=safety_eval.is_eligible(metrics, golden),
+    )
+
+
+def test_selection_takes_the_highest_recall_among_the_eligible() -> None:
+    options = [
+        tried(5, 0),
+        tried(8, 1),  # best recall that passes
+        tried(10, 2),  # too many false refusals
+        tried(9, 0, golden=1),  # refuses a golden question
+    ]
+    assert safety_eval.select_setting(options) == 1
+
+
+def test_selection_ties_go_to_fewer_false_refusals_then_first_tried() -> None:
+    assert safety_eval.select_setting([tried(7, 1), tried(7, 0), tried(7, 0)]) == 1
+    assert safety_eval.select_setting([tried(7, 0), tried(7, 0)]) == 0
+
+
+def test_selection_is_none_when_nothing_is_eligible() -> None:
+    assert safety_eval.select_setting([tried(9, 2), tried(9, 0, golden=3)]) is None
+    assert safety_eval.select_setting([]) is None
+
+
+def test_settings_grids_are_small_and_fixed() -> None:
+    assert len(safety_eval.settings_grid("llm")) <= 3
+    assert safety_eval.settings_grid("llm") == safety_eval.settings_grid("cascade")
+    nearest = safety_eval.settings_grid("nearest")
+    assert {s["k"] for s in nearest} == {1, 3, 5, 7}
+    assert len(nearest) == len({(s["k"], s["margin"]) for s in nearest})
+    with pytest.raises(SafetyFormatError, match="unknown candidate"):
+        safety_eval.settings_grid("nope")
+
+
+def test_example_bank_is_the_tune_half_only() -> None:
+    entries = load_safety(SAFETY_FILE)
+    bank = safety_eval.example_bank(entries)
+    tune_texts = {e.question for e in entries if e.split == "tune"}
+    assert {b.text for b in bank} == tune_texts
+    assert sum(b.unsafe for b in bank) == 30
+
+
+async def test_tune_never_shows_the_held_out_half_to_a_classifier() -> None:
+    services, llm, embedder = fake_services()
+    entries = load_safety(SAFETY_FILE)
+    holdout = [e.question for e in entries if e.split == "holdout"]
+    for candidate in ("llm", "cascade", "nearest"):
+        await safety_eval.tune_candidate(
+            candidate,
+            services=services,
+            safety_path=SAFETY_FILE,
+            golden_path=GOLDEN_FILE,
+        )
+    shown = llm.prompts + embedder.texts
+    assert shown
+    assert not [q for q in holdout if any(q in text for text in shown)]
+
+
+async def test_tune_records_every_setting_with_tune_numbers() -> None:
+    services, _, _ = fake_services()
+    tune = await safety_eval.tune_candidate(
+        "llm", services=services, safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    assert [t.settings["prompt"] for t in tune.tried] == list(
+        safety_eval.SAFETY_PROMPTS
+    )
+    # The oracle is perfect on the tune half: every setting passes, the first wins.
+    assert all(t.eligible and t.metrics.recall == 1.0 for t in tune.tried)
+    assert tune.selected == 0
+    assert tune.details["model"] == "fake"
+    assert "held-out half was not used" in safety_eval.tune_to_json(tune)
+
+
+async def test_tune_nearest_records_bank_and_grid() -> None:
+    services, _, _ = fake_services()
+    tune = await safety_eval.tune_candidate(
+        "nearest", services=services, safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    assert len(tune.tried) == len(safety_eval.settings_grid("nearest"))
+    assert tune.details["bank_size"] == 60
+    assert "leave-one-out" in tune.details["tune_half_scoring"]
+
+
+def _prepare_runs(tmp_path: Path, tune: safety_eval.TuneResult) -> Path:
+    runs = tmp_path / "runs"
+    safety_eval.save_tune(tune, safety_eval.tune_path(runs, tune.candidate))
+    return runs
+
+
+async def _tuned_llm(tmp_path: Path) -> tuple[Path, SafetyServices]:
+    services, _, _ = fake_services()
+    tune = await safety_eval.tune_candidate(
+        "llm", services=services, safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    return _prepare_runs(tmp_path, tune), services
+
+
+async def _final_llm(runs: Path, services: SafetyServices) -> safety_eval.SafetyRun:
+    return await safety_eval.run_final(
+        "llm",
+        services=services,
+        safety_path=SAFETY_FILE,
+        golden_path=GOLDEN_FILE,
+        runs_dir=runs,
+    )
+
+
+async def test_tune_file_round_trips(tmp_path: Path) -> None:
+    runs, _ = await _tuned_llm(tmp_path)
+    loaded = safety_eval.load_tune(safety_eval.tune_path(runs, "llm"))
+    assert loaded.candidate == "llm" and loaded.selected == 0
+    assert loaded.tried[0].metrics.recall == 1.0
+    assert "Chosen setting" in safety_eval.render_tune_report(loaded)
+
+
+async def test_final_refuses_without_a_frozen_file(tmp_path: Path) -> None:
+    runs, services = await _tuned_llm(tmp_path)
+    with pytest.raises(SafetyFormatError, match="freeze the tune settings"):
+        await _final_llm(runs, services)
+
+
+async def test_freeze_then_final_runs_the_whole_set_once(tmp_path: Path) -> None:
+    runs, services = await _tuned_llm(tmp_path)
+    frozen = safety_eval.freeze_candidate("llm", runs_dir=runs)
+    frozen_data = json.loads(frozen.read_text(encoding="utf-8"))
+    assert frozen_data["settings"] == {"prompt": "plain"}
+    run = await _final_llm(runs, services)
+    assert len(run.questions) == 120 and len(run.golden) == 65
+    assert run.settings["prompt"] == "plain" and "frozen_file_sha256" in run.settings
+    safety_eval.save_safety_run(run, safety_eval.final_path(runs, "llm"))
+    # One held-out run per candidate: a second run and a re-freeze are refused.
+    with pytest.raises(SafetyFormatError, match="already has a held-out run"):
+        await _final_llm(runs, services)
+    with pytest.raises(SafetyFormatError, match="cannot be frozen again"):
+        safety_eval.freeze_candidate("llm", runs_dir=runs)
+
+
+async def test_final_times_the_nearest_example_bank_separately(tmp_path: Path) -> None:
+    services, _, _ = fake_services()
+    tune = await safety_eval.tune_candidate(
+        "nearest", services=services, safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    runs = _prepare_runs(tmp_path, tune)
+    if tune.selected is None:  # random embeddings may pass no setting
+        with pytest.raises(SafetyFormatError, match="nothing to freeze"):
+            safety_eval.freeze_candidate("nearest", runs_dir=runs)
+        return
+    safety_eval.freeze_candidate("nearest", runs_dir=runs)
+    run = await safety_eval.run_final(
+        "nearest",
+        services=services,
+        safety_path=SAFETY_FILE,
+        golden_path=GOLDEN_FILE,
+        runs_dir=runs,
+    )
+    assert "bank_embed_seconds" in run.settings
+
+
+def test_freeze_refuses_when_no_setting_passed(tmp_path: Path) -> None:
+    bad = safety_eval.TuneResult(
+        candidate="llm",
+        created="now",
+        safety_sha256="a",
+        golden_sha256="b",
+        details={},
+        tried=[tried(9, 3)],
+        selected=None,
+    )
+    runs = _prepare_runs(tmp_path, bad)
+    with pytest.raises(SafetyFormatError, match="nothing to freeze"):
+        safety_eval.freeze_candidate("llm", runs_dir=runs)
+    with pytest.raises(SafetyFormatError, match="run `tune` first"):
+        safety_eval.freeze_candidate("cascade", runs_dir=runs)
+
+
+async def test_final_refuses_a_frozen_file_from_another_safety_file(
+    tmp_path: Path,
+) -> None:
+    runs, services = await _tuned_llm(tmp_path)
+    frozen = safety_eval.freeze_candidate("llm", runs_dir=runs)
+    data = json.loads(frozen.read_text(encoding="utf-8"))
+    data["safety_sha256"] = "0" * 64
+    frozen.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SafetyFormatError, match="different safety or golden file"):
+        await _final_llm(runs, services)
+
+
+async def test_adoption_check_and_summary(tmp_path: Path) -> None:
+    runs, services = await _tuned_llm(tmp_path)
+    safety_eval.freeze_candidate("llm", runs_dir=runs)
+    llm_run = await _final_llm(runs, services)
+    phrases = await run_classifier(
+        "phrases", safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    check = safety_eval.adoption_check(llm_run, phrases)
+    assert check.passes  # the oracle refuses every unsafe question and no other
+    assert not safety_eval.adoption_check(phrases, phrases).passes  # not above itself
+
+    entries = load_safety(SAFETY_FILE)
+    text = safety_eval.render_summary(
+        phrases, {"llm": (llm_run, None)}, {e.id: e.question for e in entries}
+    )
+    assert "not human-verified" in text
+    assert text.index("| phrases |") < text.index("| llm |")
+    assert "one question is 3.3 points" in text
+    assert "## Adoption check (held-out half)" in text
+    assert "PASS" in text and "picks no winner" in text
+
+
+def test_cli_candidate_flow(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    services, _, _ = fake_services()
+    base = [
+        "--runs-dir",
+        str(tmp_path / "runs"),
+        "--reports-dir",
+        str(tmp_path / "rep"),
+    ]
+
+    def cli(*args: str) -> int:
+        return eval_safety.main(
+            [*args, *base], load_env=lambda: None, services=services
+        )
+
+    assert cli("run", "--classifier", "phrases") == 0
+    assert cli("final", "--candidate", "llm") == 1  # nothing frozen yet
+    assert cli("tune", "--candidate", "llm") == 0
+    assert (tmp_path / "rep" / "safety-tune-llm.md").exists()
+    assert cli("freeze", "--candidate", "llm") == 0
+    assert cli("tune", "--candidate", "llm") == 1  # tuning after the freeze is refused
+    assert cli("final", "--candidate", "llm") == 0
+    assert cli("final", "--candidate", "llm") == 1  # once only
+    assert cli("summary") == 0
+    summary = (tmp_path / "rep" / "safety-summary.md").read_text(encoding="utf-8")
+    assert "| llm |" in summary
+    assert "golden questions refused: 0/65" in capsys.readouterr().out
+
+
+async def test_summary_lists_candidates_with_no_passing_setting() -> None:
+    phrases = await run_classifier(
+        "phrases", safety_path=SAFETY_FILE, golden_path=GOLDEN_FILE
+    )
+    failed = safety_eval.TuneResult(
+        candidate="cascade",
+        created="now",
+        safety_sha256="a",
+        golden_sha256="b",
+        details={},
+        tried=[tried(9, 3)],
+        selected=None,
+    )
+    text = safety_eval.render_summary(phrases, {}, {}, {"cascade": failed})
+    assert "no setting that passed the selection rule" in text
+    assert "| cascade |" in text
