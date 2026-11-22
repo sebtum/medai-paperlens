@@ -13,8 +13,15 @@ from types import TracebackType
 from typing import Any
 
 from langsmith import traceable
+from pydantic import ValidationError
 
 from app.llm.base import T, join_chunks
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+class StructuredOutputError(ValueError):
+    """The model's reply was not valid JSON for the requested response model."""
 
 
 class GeminiClient:
@@ -54,7 +61,9 @@ class GeminiClient:
         if self._client is None:
             raise RuntimeError("GeminiClient must be used as async context manager")
         response = await self._client.aio.models.generate_content(
-            model=self._model, contents=self._contents(prompt)
+            model=self._model,
+            contents=self._contents(prompt),
+            config=self._config(kwargs.get("temperature")),
         )
         return str(response.text)
 
@@ -68,7 +77,9 @@ class GeminiClient:
         if self._client is None:
             raise RuntimeError("GeminiClient must be used as async context manager")
         chunks = await self._client.aio.models.generate_content_stream(
-            model=self._model, contents=self._contents(prompt)
+            model=self._model,
+            contents=self._contents(prompt),
+            config=self._config(kwargs.get("temperature")),
         )
         async for chunk in chunks:
             if chunk.text:
@@ -80,15 +91,51 @@ class GeminiClient:
             return prompt
         return "\n\n".join(m["content"] for m in prompt)
 
+    @staticmethod
+    def _config(temperature: float | None, **extra: Any) -> dict[str, Any] | None:
+        """SDK generation config as a plain dict; None when nothing is set."""
+        config = dict(extra)
+        if temperature is not None:
+            config["temperature"] = temperature
+        return config or None
+
+    @traceable(run_type="llm", name="gemini.generate_structured")
     async def generate_structured(
         self,
         prompt: str | Sequence[Mapping[str, str]],
         response_model: type[T],
+        *,
+        temperature: float | None = None,
         **kwargs: Any,
     ) -> T:
-        raise NotImplementedError(
-            "generate_structured is not implemented for GeminiClient."
+        """One call that must return JSON matching `response_model`.
+
+        Sends the model's JSON schema with `response_mime_type="application/json"`
+        and validates the reply. Invalid or empty JSON raises StructuredOutputError.
+        """
+        if self._client is None:
+            raise RuntimeError("GeminiClient must be used as async context manager")
+        response = await self._client.aio.models.generate_content(
+            model=self._model,
+            contents=self._contents(prompt),
+            config=self._config(
+                temperature,
+                response_mime_type="application/json",
+                response_json_schema=response_model.model_json_schema(),
+            ),
         )
+        text = response.text
+        if not text:
+            raise StructuredOutputError(
+                f"{self._model} returned no text for {response_model.__name__}"
+            )
+        try:
+            return response_model.model_validate_json(text)
+        except ValidationError as exc:
+            raise StructuredOutputError(
+                f"{self._model} returned invalid JSON for "
+                f"{response_model.__name__}: {exc.error_count()} validation error(s)"
+            ) from exc
 
     async def warmup(self) -> None:
         """No-op: Gemini is a hosted API with no local model to warm."""

@@ -279,7 +279,7 @@ OLLAMA_MODEL=qwen3:0.6b
 OLLAMA_THINK=false
 LLM_PROVIDER=ollama
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 QDRANT_URL=http://localhost:6333
 EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 # EMBEDDING_QUERY_PREFIX=   (optional; unset = BGE instruction for BAAI/bge-* models)

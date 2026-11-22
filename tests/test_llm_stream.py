@@ -198,7 +198,7 @@ async def test_gemini_stream_yields_chunk_texts_and_skips_empty():
     tokens = [t async for t in client.stream([{"role": "user", "content": "q"}])]
 
     assert tokens == ["Hel", "lo"]
-    assert models.calls == [{"model": "gemini-test", "contents": "q"}]
+    assert models.calls == [{"model": "gemini-test", "contents": "q", "config": None}]
 
 
 async def test_gemini_stream_requires_context_manager():

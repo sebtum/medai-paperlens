@@ -31,6 +31,24 @@ def test_gemini_provider_with_api_key_returns_gemini_client(
     assert isinstance(provider, GeminiClient)
 
 
+def test_gemini_model_default_is_flash_lite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    provider = make_llm_provider()
+    assert isinstance(provider, GeminiClient)
+    assert provider.model == "gemini-3.5-flash-lite"
+
+
+def test_gemini_model_env_overrides_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+    provider = make_llm_provider()
+    assert isinstance(provider, GeminiClient)
+    assert provider.model == "gemini-3.8-flash"
+
+
 def test_unknown_provider_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     with pytest.raises(ValueError, match="Unknown LLM_PROVIDER"):

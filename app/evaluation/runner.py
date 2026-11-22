@@ -89,6 +89,7 @@ from app.evaluation.target import (
     rewrite_prompt_sha256,
 )
 from app.llm.base import LlmProvider
+from app.llm.gemini import DEFAULT_GEMINI_MODEL
 from app.retrieval.embedding import (
     DEFAULT_EMBEDDING_MODEL,
     EmbeddingProvider,
@@ -207,7 +208,7 @@ def default_rewrite_model() -> str:
     """Name of the model that makes rewrites, from the same env the app reads."""
     provider = os.environ.get("LLM_PROVIDER", "ollama").strip().lower()
     if provider == "gemini":
-        return os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        return os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
     return os.environ.get("OLLAMA_MODEL", "qwen3:0.6b")
 
 

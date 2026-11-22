@@ -4,12 +4,12 @@ from typing import cast
 from fastapi import Request
 
 from app.llm.base import LlmProvider
-from app.llm.gemini import GeminiClient
+from app.llm.gemini import DEFAULT_GEMINI_MODEL, GeminiClient
 from app.llm.ollama import OllamaClient, make_ollama_client
 
 
 def make_gemini_client() -> GeminiClient:
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
     return GeminiClient(model)
 
 
