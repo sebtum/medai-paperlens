@@ -1,12 +1,13 @@
 """Generation evaluation CLI (Phase 11).
 
-Run as a module:  python -m scripts.eval_generation {generate}
+Run as a module:  python -m scripts.eval_generation COMMAND
+with COMMAND one of generate, judge, compare, agreement, stability.
 
 Only argument parsing, `.env` loading (like scripts/eval_retrieval.py) and printing
-live here. The logic is in `app/evaluation/generation.py`. Later tasks add more
-subcommands (judge, compare, ...): write a `_add_<name>(sub)` function, call it from
-`build_parser`, and add a branch to `_dispatch`. Exit code 1 on any failure; the full
-message goes to the log.
+live here. The logic is in `app/evaluation/generation.py` (generate) and
+`app/evaluation/judge.py` (judge, compare, agreement, stability). To add a subcommand:
+write a `_add_<name>(sub)` function, call it from `build_parser`, and add a branch to
+`_dispatch`. Exit code 1 on any failure; the full message goes to the log.
 """
 
 import argparse
@@ -19,6 +20,11 @@ from pathlib import Path
 
 import dotenv
 
+from app.evaluation.gen_report import (
+    render_agreement,
+    render_gen_comparison,
+    render_stability,
+)
 from app.evaluation.generation import (
     DEFAULT_GEN_RUNS_DIR,
     DEFAULT_RETRIEVAL_RUN,
@@ -29,6 +35,21 @@ from app.evaluation.generation import (
     GenRunFormatError,
     generate_command,
 )
+from app.evaluation.judge import (
+    DEFAULT_JUDGE_MODEL,
+    DEFAULT_JUDGEMENTS_DIR,
+    SPACING_SECONDS,
+    STABILITY_SAMPLE,
+    STABILITY_SEED,
+    JudgementsFormatError,
+    JudgeOptions,
+    JudgeServices,
+    StabilityOptions,
+    agreement_command,
+    compare_command,
+    judge_command,
+    stability_command,
+)
 from app.evaluation.runner import (
     DEFAULT_GOLDEN,
     DEFAULT_RUNS_DIR,
@@ -38,7 +59,11 @@ from app.workflow.generate import DEFAULT_EVIDENCE_BUDGET_TOKENS
 
 logger = logging.getLogger(__name__)
 
-CLI_ERRORS: tuple[type[Exception], ...] = (*EVAL_ERRORS, GenRunFormatError)
+CLI_ERRORS: tuple[type[Exception], ...] = (
+    *EVAL_ERRORS,
+    GenRunFormatError,
+    JudgementsFormatError,
+)
 
 
 def _add_generate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -100,6 +125,121 @@ def _add_generate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     )
 
 
+def _add_judge_paths(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--judge-model",
+        default=DEFAULT_JUDGE_MODEL,
+        help="Gemini model that judges (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--golden",
+        default=str(DEFAULT_GOLDEN),
+        help="Golden JSONL file (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--gen-runs-dir",
+        default=str(DEFAULT_GEN_RUNS_DIR),
+        help="Directory of generation run files (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--judgements-dir",
+        default=str(DEFAULT_JUDGEMENTS_DIR),
+        help="Directory of judgement files (default: %(default)s).",
+    )
+
+
+def _add_out(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--out", help="Also write the report to this markdown file.")
+
+
+def _add_judge(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    judge = sub.add_parser(
+        "judge",
+        help="Judge the answers of a run (resumes; rate limit 15 calls a minute).",
+    )
+    judge.add_argument("--run", required=True, help="Generation run name.")
+    judge.add_argument(
+        "--questions", help="Comma-separated question ids to judge; default: all."
+    )
+    judge.add_argument(
+        "--runs-dir",
+        default=str(DEFAULT_RUNS_DIR),
+        help="Directory of retrieval run files (default: %(default)s).",
+    )
+    judge.add_argument(
+        "--spacing-seconds",
+        type=float,
+        default=SPACING_SECONDS,
+        help="Minimum seconds between judge calls (default: %(default)s).",
+    )
+    _add_judge_paths(judge)
+
+
+def _add_compare(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    compare = sub.add_parser(
+        "compare", help="Compare two judged runs on 'answer passes' (B against A)."
+    )
+    compare.add_argument("run_a", help="Baseline run name.")
+    compare.add_argument("run_b", help="Candidate run name.")
+    _add_judge_paths(compare)
+    _add_out(compare)
+
+
+def _add_agreement(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    agreement = sub.add_parser(
+        "agreement",
+        help="Cohen's kappa between Claude's ratings and the judge, per criterion.",
+    )
+    agreement.add_argument(
+        "--ratings", required=True, help="Ratings JSONL (run, id, four criteria)."
+    )
+    agreement.add_argument(
+        "--judgements",
+        required=True,
+        nargs="+",
+        help="One or more judgement files (data/eval/judgements/*.jsonl).",
+    )
+    agreement.add_argument(
+        "--golden",
+        default=str(DEFAULT_GOLDEN),
+        help="Golden JSONL file (default: %(default)s).",
+    )
+    _add_out(agreement)
+
+
+def _add_stability(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    stability = sub.add_parser(
+        "stability",
+        help="Judge a seeded sample of a judged run again and compare the verdicts.",
+    )
+    stability.add_argument("--run", required=True, help="Generation run name.")
+    stability.add_argument(
+        "--sample",
+        type=int,
+        default=STABILITY_SAMPLE,
+        help="Number of answers to judge again (default: %(default)s).",
+    )
+    stability.add_argument(
+        "--seed",
+        type=int,
+        default=STABILITY_SEED,
+        help="Seed of the sample (default: %(default)s).",
+    )
+    stability.add_argument(
+        "--runs-dir",
+        default=str(DEFAULT_RUNS_DIR),
+        help="Directory of retrieval run files (default: %(default)s).",
+    )
+    stability.add_argument(
+        "--spacing-seconds",
+        type=float,
+        default=SPACING_SECONDS,
+        help="Minimum seconds between judge calls (default: %(default)s).",
+    )
+    _add_judge_paths(stability)
+    _add_out(stability)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.eval_generation",
@@ -107,6 +247,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     _add_generate(sub)
+    _add_judge(sub)
+    _add_compare(sub)
+    _add_agreement(sub)
+    _add_stability(sub)
     return parser
 
 
@@ -114,7 +258,28 @@ def _question_ids(value: str | None) -> tuple[str, ...]:
     return tuple(part.strip() for part in (value or "").split(",") if part.strip())
 
 
-def _dispatch(args: argparse.Namespace, services: GenerationServices) -> list[str]:
+def _report_lines(text: str, out: str | None) -> list[str]:
+    """The report as printed lines; also written to `--out` when given."""
+    if out:
+        target = Path(out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+    return text.rstrip("\n").splitlines()
+
+
+def _judge_services(
+    args: argparse.Namespace, base: JudgeServices | None
+) -> JudgeServices:
+    services = base or JudgeServices()
+    services.spacing_s = args.spacing_seconds
+    return services
+
+
+def _dispatch(
+    args: argparse.Namespace,
+    services: GenerationServices,
+    judge_services: JudgeServices | None = None,
+) -> list[str]:
     """Run the chosen command; returns the lines to print."""
     if args.command == "generate":
         options = GenerateOptions(
@@ -131,6 +296,57 @@ def _dispatch(args: argparse.Namespace, services: GenerationServices) -> list[st
             force=args.force,
         )
         return asyncio.run(generate_command(options, services))
+    if args.command == "judge":
+        return asyncio.run(
+            judge_command(
+                JudgeOptions(
+                    run=args.run,
+                    judge_model=args.judge_model,
+                    questions=_question_ids(args.questions),
+                    golden_path=Path(args.golden),
+                    runs_dir=Path(args.runs_dir),
+                    gen_runs_dir=Path(args.gen_runs_dir),
+                    judgements_dir=Path(args.judgements_dir),
+                ),
+                _judge_services(args, judge_services),
+            )
+        )
+    if args.command == "compare":
+        comparison = asyncio.run(
+            compare_command(
+                args.run_a,
+                args.run_b,
+                judge_model=args.judge_model,
+                golden_path=Path(args.golden),
+                gen_runs_dir=Path(args.gen_runs_dir),
+                judgements_dir=Path(args.judgements_dir),
+            )
+        )
+        return _report_lines(render_gen_comparison(comparison), args.out)
+    if args.command == "agreement":
+        agreement = agreement_command(
+            Path(args.ratings),
+            [Path(p) for p in args.judgements],
+            golden_path=Path(args.golden),
+        )
+        return _report_lines(render_agreement(agreement), args.out)
+    if args.command == "stability":
+        stability = asyncio.run(
+            stability_command(
+                StabilityOptions(
+                    run=args.run,
+                    sample=args.sample,
+                    seed=args.seed,
+                    judge_model=args.judge_model,
+                    golden_path=Path(args.golden),
+                    runs_dir=Path(args.runs_dir),
+                    gen_runs_dir=Path(args.gen_runs_dir),
+                    judgements_dir=Path(args.judgements_dir),
+                ),
+                _judge_services(args, judge_services),
+            )
+        )
+        return _report_lines(render_stability(stability), args.out)
     raise AssertionError(f"unhandled command {args.command!r}")
 
 
@@ -138,6 +354,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     services: GenerationServices | None = None,
+    judge_services: JudgeServices | None = None,
     load_env: Callable[[], object] = dotenv.load_dotenv,
 ) -> int:
     """CLI entry point; returns the process exit code. Collaborators are injectable."""
@@ -145,7 +362,7 @@ def main(
     load_env()  # `.env` is read like the API and the other scripts do
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
     try:
-        lines = _dispatch(args, services or GenerationServices())
+        lines = _dispatch(args, services or GenerationServices(), judge_services)
     except CLI_ERRORS as exc:
         logger.error("%s", exc)
         return 1

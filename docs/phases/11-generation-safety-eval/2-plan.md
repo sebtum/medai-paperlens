@@ -99,7 +99,7 @@ A runner that takes fixed retrieval, a generator and a prompt version, and write
   - [ ] **Stop and ask the owner:** which models get a full quality run. No time limit is set here; times are weighed at the final review.
 - Note: Done 2026-11-22 on the Windows Ollama (127.0.0.1; `localhost` reaches a Docker Ollama with only qwen3:0.6b). Median answer time: qwen3:0.6b 26 s, qwen3:1.7b 86 s, gemma3:1b 35 s (5 questions, rough). Owner stop answered: full runs for `qwen3:0.6b` and `qwen3:1.7b`; `gemma3:1b` out. Same day owner decision: the safety classifier stays personal-advice only (no off-topic label). See 3-execute-T5.md.
 
-### [ ] T6: Judge, scoring and comparison code
+### [x] T6: Judge, scoring and comparison code
 The Gemini judge, the "answer passes" score, Cohen's kappa, and the paired comparison for answer runs. All of it works with fakes in tests.
 - Files: `app/evaluation/judge.py` (new), `app/evaluation/agreement.py` (new), `app/evaluation/compare.py` (generic paired comparison), `app/evaluation/gen_report.py` (new), `scripts/eval_generation.py`, `tests/test_eval_judge.py`, `tests/test_eval_agreement.py`, `tests/test_eval_compare.py`
 - Depends on: T1, T4 · Group: G3
@@ -110,7 +110,7 @@ The Gemini judge, the "answer passes" score, Cohen's kappa, and the paired compa
   - [ ] `cohen_kappa(a, b)` with a bootstrap 95 % range (1000 resamples, seed 0) and raw agreement. If one rater says the same thing for every item, kappa is reported as undefined, not as 0.
   - [ ] `agreement --ratings R --judgements J…` gives kappa per criterion. `stability --run N --sample 20` re-judges a seeded sample and reports the share of identical verdicts per criterion.
   - [ ] Every report header says the judge is an LLM, checked only against Claude, with no human rater.
-- Note:
+- Note: Done. `judge`, `compare`, `agreement`, `stability` subcommands; `JUDGE_RUBRIC` constant to reuse word for word in T10; Gemini accepted the real verdict schema (one dummy call, golden trial unspent). Deviation: the "prompt hash" is a hash of prompt, model, temperature and schema; off-corpus passes when it says not covered and is faithful. 65 answers judge in about 5 min (4 s spacing). See 3-execute-T6.md.
 
 ### [ ] T7: Safety candidates measured
 The three cheap candidates are built behind one interface and measured. Settings are picked on the tuning half; the held-out half is run once at the end.
