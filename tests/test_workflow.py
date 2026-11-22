@@ -8,7 +8,11 @@ from qdrant_client import AsyncQdrantClient
 
 from app.models.query import Citation
 from app.workflow.classify import classify_node
-from app.workflow.generate import _ERROR_ANSWER, make_generate_node
+from app.workflow.generate import (
+    _ERROR_ANSWER,
+    build_generation_prompt,
+    make_generate_node,
+)
 from app.workflow.graph import build_workflow
 from app.workflow.rerank import make_rerank_node
 from app.workflow.retrieve import RETRIEVE_DEPTH, make_retrieve_node
@@ -209,6 +213,82 @@ async def test_generate_guard_is_silent_when_evidence_fits(caplog) -> None:
     assert isinstance(prompt, str)
     assert all(f"[{i}] Paper {i}" in prompt for i in range(1, 6))
     assert not caplog.records
+
+
+# The prompt the app sent before the shared builder existed, copied as a literal.
+_V1_PROMPT_LITERAL = (
+    "You are a medical AI research assistant. Based on the following evidence from "
+    "research papers, answer the question. Do not give personal medical advice. "
+    "Cite specific papers where relevant.\n\n"
+    "Question: How do AI models detect pneumonia?\n\n"
+    "Evidence:\n"
+    "[1] Paper One — Methods > Datasets (p. 4)\nAlpha excerpt.\n\n"
+    "[2] Paper Two — Results\nBeta excerpt.\n\n"
+    "[3] Paper Three\nGamma excerpt.\n\n"
+    "Answer:"
+)
+
+
+def _prompt_citations() -> list[Citation]:
+    def titled(citation: Citation, title: str) -> Citation:
+        return citation.model_copy(update={"title": title})
+
+    return [
+        titled(
+            _chunk_citation(1, "Alpha excerpt.", section="Methods > Datasets", page=4),
+            "Paper One",
+        ),
+        titled(_chunk_citation(2, "Beta excerpt.", section="Results"), "Paper Two"),
+        titled(_chunk_citation(3, "Gamma excerpt."), "Paper Three"),
+    ]
+
+
+def test_build_generation_prompt_is_byte_identical_to_the_old_prompt() -> None:
+    prompt = build_generation_prompt(
+        "How do AI models detect pneumonia?", _prompt_citations()
+    )
+
+    assert prompt.text == _V1_PROMPT_LITERAL
+    assert prompt.evidence_count == 3
+
+
+async def test_generate_node_sends_the_built_prompt() -> None:
+    fake_llm = FakeLlm()
+
+    await make_generate_node(fake_llm)(_safe_state(citations=_prompt_citations()))
+
+    assert fake_llm.calls == [_V1_PROMPT_LITERAL]
+
+
+def test_build_generation_prompt_evidence_count_is_what_survives_the_guard() -> None:
+    excerpts = [f"E{i} " + "x" * 296 for i in range(1, 6)]  # ~100 tokens per item
+    citations = [_chunk_citation(i + 1, e) for i, e in enumerate(excerpts)]
+
+    prompt = build_generation_prompt("Q?", citations, budget_tokens=300)
+
+    assert prompt.evidence_count == 2
+    assert "[2]" in prompt.text
+    assert "[3]" not in prompt.text
+
+
+def test_build_generation_prompt_keeps_the_top_item_over_budget() -> None:
+    prompt = build_generation_prompt(
+        "Q?", [_chunk_citation(1, "y" * 600), _chunk_citation(2, "z")], budget_tokens=10
+    )
+
+    assert prompt.evidence_count == 1
+
+
+def test_build_generation_prompt_uses_the_given_template() -> None:
+    prompt = build_generation_prompt(
+        "Q?", [_chunk_citation(1, "Alpha.")], template="T {question} | {evidence}"
+    )
+
+    assert prompt.text == "T Q? | [1] Paper 1\nAlpha."
+
+
+def test_build_generation_prompt_without_citations_has_no_evidence() -> None:
+    assert build_generation_prompt("Q?", []).evidence_count == 0
 
 
 async def test_full_workflow_e2e_safe() -> None:

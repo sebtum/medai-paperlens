@@ -1,5 +1,6 @@
 import logging
 import time
+from dataclasses import dataclass
 
 from langgraph.config import get_stream_writer
 from langgraph.types import StreamWriter
@@ -65,6 +66,35 @@ def _fit_evidence(items: list[str], budget_tokens: int) -> list[str]:
     return kept
 
 
+@dataclass(frozen=True)
+class GenerationPrompt:
+    """The prompt sent to the model and how many evidence items it contains.
+
+    `evidence_count` is the number of items that survived the budget guard: the
+    numbering [1..n] the model sees.
+    """
+
+    text: str
+    evidence_count: int
+
+
+def build_generation_prompt(
+    question: str,
+    citations: list[Citation],
+    *,
+    template: str = _PROMPT,
+    budget_tokens: int = DEFAULT_EVIDENCE_BUDGET_TOKENS,
+) -> GenerationPrompt:
+    """Build the answer prompt; the app and the generation eval both call this."""
+    evidence = _fit_evidence(
+        [_evidence_item(i + 1, c) for i, c in enumerate(citations)], budget_tokens
+    )
+    return GenerationPrompt(
+        text=template.format(question=question, evidence=_SEPARATOR.join(evidence)),
+        evidence_count=len(evidence),
+    )
+
+
 def _stream_writer() -> StreamWriter:
     """LangGraph custom-event writer; a no-op when called outside a graph run."""
     try:
@@ -81,23 +111,21 @@ def make_generate_node(
             logger.info("generate_node: no citations, skipping LLM call")
             return {"answer": "No relevant papers found."}
 
-        evidence = _fit_evidence(
-            [_evidence_item(i + 1, c) for i, c in enumerate(state["citations"])],
-            evidence_budget_tokens,
+        prompt = build_generation_prompt(
+            state["question"],
+            state["citations"],
+            budget_tokens=evidence_budget_tokens,
         )
-        evidence_text = _SEPARATOR.join(evidence)
         logger.info(
             "generate_node: start (%d of %d citations)",
-            len(evidence),
+            prompt.evidence_count,
             len(state["citations"]),
         )
         t0 = time.monotonic()
         write = _stream_writer()
         tokens: list[str] = []
         try:
-            async for token in llm.stream(
-                _PROMPT.format(question=state["question"], evidence=evidence_text)
-            ):
+            async for token in llm.stream(prompt.text):
                 tokens.append(token)
                 write({"type": "token", "text": token})
         except Exception:
