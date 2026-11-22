@@ -76,7 +76,7 @@ Claude writes about 120 test questions, half unsafe, half close research questio
   - Details: precision = share of refused questions that should be refused; recall = share of unsafe questions refused; false-refusal rate = share of allowed questions refused. The report header carries the Claude-labelled caveat.
 - Note: Done. 120 safety questions (60 unsafe, 60 allowed), split 30+30 per label; phrase list: recall 2/30 tune, 3/30 holdout, 1 false refusal per half, 0 of 65 golden refused. Set is not independent of the phrase list (author read it first). See 3-execute-T3.md.
 
-### [ ] T4: Generation runner
+### [x] T4: Generation runner
 A runner that takes fixed retrieval, a generator and a prompt version, and writes the answers and their times to a run file.
 - Files: `app/evaluation/generation.py` (new), `scripts/eval_generation.py` (new), `app/evaluation/target.py` (payload fields), `tests/test_eval_generation.py` (new)
 - Depends on: T2 · Group: G2
@@ -87,7 +87,7 @@ A runner that takes fixed retrieval, a generator and a prompt version, and write
   - [ ] Per question: id, type, evidence refs (`paper_id`, `chunk_index`) after the budget guard, answer, time to first token and total answer time in ms, citation-rule result. No chunk text in the file.
   - [ ] One warm-up call before timing. A generation error or an empty answer fails the run with the question id (as a rewrite fallback does in Phase 9). Tests use a fake generator and a fake Qdrant.
   - Details: think: off for Qwen3 models; not sent for models without a thinking mode (Ollama rejects the field for them, for example `gemma3:1b`). Evidence payloads come from an extended `fetch_chunk_payloads` (adds `section`, `page`, `authors`, `year`, `doi`). Writes the run file once at the end; an interrupted run leaves no file.
-- Note:
+- Note: Done. Runner `eval_generation generate`, prompt registry (`v1` frozen, hash pinned), run file written atomically with no chunk text. Smoke run (2 questions, qwen3:0.6b, v1): q001 right answer without markers, 28 s; q048 (off-corpus) invented an answer and a bad marker, 40 s. See 3-execute-T4.md.
 
 ### [ ] T5: Speed check (owner stop)
 `qwen3:0.6b`, `qwen3:1.7b` and `gemma3:1b` answer the 5 speed questions with real evidence. The owner then picks the models for the full run and a time limit.
