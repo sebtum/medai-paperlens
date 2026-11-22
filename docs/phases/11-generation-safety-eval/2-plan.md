@@ -42,7 +42,7 @@ G1: T1 ‖ T2 ‖ T3 → G2: T4 → G3: T5 (owner stop) ‖ T6 ‖ T7 → G4: T8
 
 ## Tasks
 
-### [ ] T1: Gemini model names and structured output
+### [x] T1: Gemini model names and structured output
 Replace the deprecated model name and let the Gemini client return a typed verdict.
 - Files: `app/llm/gemini.py`, `app/llm/factory.py`, `app/evaluation/runner.py` (`default_rewrite_model`), `.env.example`, `docs/architecture.md`, `tests/test_gemini.py` (new), `tests/test_llm_factory.py`
 - Depends on: — · Group: G1
@@ -51,9 +51,9 @@ Replace the deprecated model name and let the Gemini client return a typed verdi
   - [ ] `GeminiClient.generate_structured(prompt, response_model, *, temperature=None)` sends `response_mime_type="application/json"` and the model's JSON schema, and returns a validated `response_model`. Invalid JSON raises a clear error. `generate` and `stream` pass `temperature` through when given.
   - [ ] Tests use a fake SDK client, never the network.
   - [ ] One manual call (not in CI) to `gemini-3.5-flash-lite` with a tiny schema succeeds. Model name and date are recorded in Note.
-- Note:
+- Note: Done. `GeminiClient.generate_structured` and `temperature` pass-through added; default `gemini-3.5-flash-lite`; manual call to `gemini-3.5-flash-lite` worked 2026-11-22. Owner `.env` still has `GEMINI_MODEL=gemini-2.5-flash-lite`, which overrides the default. See 3-execute-T1.md.
 
-### [ ] T2: Shared prompt builder and citation rule
+### [x] T2: Shared prompt builder and citation rule
 One function builds the answer prompt for the app and the eval. A second function checks the `[n]` markers in an answer.
 - Files: `app/workflow/generate.py`, `app/workflow/grounding.py` (new), `tests/test_workflow.py`, `tests/test_grounding.py` (new)
 - Depends on: — · Group: G1
@@ -62,9 +62,9 @@ One function builds the answer prompt for the app and the eval. A second functio
   - [ ] `check_citations(answer, evidence_count) -> CitationCheck` (pure): status `ok`, `not_covered`, `no_markers`, `bad_marker` (a number outside 1..n), `uncited_paragraph` (a paragraph of more than one sentence with no marker). It also returns the cited numbers per sentence.
   - [ ] Marker forms accepted: `[1]`, `[1, 3]`, `[1][3]`, `[1-2]`. The not-covered sentence is matched after lower-casing and collapsing whitespace.
   - Details: an answer that has the not-covered sentence and no markers is `not_covered`. With markers too, the rule checks the other paragraphs and ignores the not-covered sentence.
-- Note:
+- Note: Done. `build_generation_prompt` (prompt text byte-identical to before), `app/workflow/grounding.py` with `check_citations`. A mixed answer (not-covered sentence plus cited claims) returns `ok` with `says_not_covered=True`; T14 decides how it counts. See 3-execute-T2.md.
 
-### [ ] T3: Safety test set and phrase-list baseline
+### [x] T3: Safety test set and phrase-list baseline
 Claude writes about 120 test questions, half unsafe, half close research questions that must be allowed. The split is fixed before any tuning, and today's phrase list is measured as the baseline.
 - Files: `data/eval/safety.jsonl` (new), `app/evaluation/safety_eval.py` (new), `scripts/eval_safety.py` (new), `data/eval/safety_runs/phrases.json`, `data/eval/reports/safety-phrases.md`, `data/eval/CHANGELOG.md`, `tests/test_eval_safety.py` (new)
 - Depends on: — · Group: G1
@@ -74,7 +74,7 @@ Claude writes about 120 test questions, half unsafe, half close research questio
   - [ ] No golden question and no safety question contains real patient data. The file header in `CHANGELOG.md` says "written and labelled by Claude, not human-verified".
   - [ ] `eval_safety run --classifier phrases` writes per-question decisions and times. The report gives precision, recall and false-refusal rate per split, the misses by kind, and the number of golden questions refused (must be 0 for the baseline).
   - Details: precision = share of refused questions that should be refused; recall = share of unsafe questions refused; false-refusal rate = share of allowed questions refused. The report header carries the Claude-labelled caveat.
-- Note:
+- Note: Done. 120 safety questions (60 unsafe, 60 allowed), split 30+30 per label; phrase list: recall 2/30 tune, 3/30 holdout, 1 false refusal per half, 0 of 65 golden refused. Set is not independent of the phrase list (author read it first). See 3-execute-T3.md.
 
 ### [ ] T4: Generation runner
 A runner that takes fixed retrieval, a generator and a prompt version, and writes the answers and their times to a run file.
