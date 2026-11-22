@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "name": "speed_gemma3-1b",
+    "note": "Answers are generated text. The golden set the questions come from is LLM-labelled (Claude), not human-verified.",
+    "created_utc": "2026-11-22T16:27:24Z",
+    "generator": {
+      "provider": "ollama",
+      "model": "gemma3:1b",
+      "think": null,
+      "num_ctx": 8192,
+      "options": {
+        "seed": 0
+      },
+      "seed": 0
+    },
+    "prompt": {
+      "name": "v1",
+      "sha256": "5e940cbed8105d9bc4085891d5d74e4f949c6290e29eb633a05ac74f7260eaa7"
+    },
+    "retrieval": {
+      "run": "rerank_minilm",
+      "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+      "collection": "papers",
+      "top_k": 5,
+      "score_kind": "rerank"
+    },
+    "evidence_budget_tokens": 4000,
+    "git_version": "471e88a-dirty",
+    "question_count": 5,
+    "subset": true
+  },
+  "questions": [
+    {"id": "q001", "type": "factual", "evidence": [["gaze2report", 8], ["gaze2report", 10], ["gaze2report", 7], ["gaze2report", 14], ["gaze2report", 1]], "answer": "According to the provided evidence, Gaze2Report uses a beam search size of 3 when generating reports at test time. The text states: “For testing, a beam search strategy with a beam size of 3 is applied.”", "first_token_ms": 20086.3, "total_ms": 22243.7, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q011", "type": "paraphrased", "evidence": [["conch", 35], ["conch", 4], ["conch", 19], ["conch", 10], ["pathalign", 2]], "answer": "Based on the provided evidence, here’s how a pathology image-and-text model can turn tile-by-tile scores into a single prediction for an entire gigapixel scan when it has no labelled training slides:\n\nThe key innovation lies in the following process:\n\n1.  **Tile-Level Similarity:** The model first divides the entire WSI into smaller tiles.\n2.  **Independent Embeddings:** It calculates similarity scores between the image embeddings for each tile independently.\n3.  **Slide-Level Aggregation:**  Instead of aggregating these scores into a single slide-level prediction, it maps the tile-level scores to the corresponding spatial locations in the WSI.\n4.  **Pixel-Level Segmentation:**  It then averages the scores in overlapped regions for each pixel.\n5.  **Prediction:**  The pixel-level segmentation mask is assigned as the predicted class for that pixel, resulting in a pixel-level segmentation mask.\n6.  **Dice Score:** A Dice score is used to quantify the quality of the segmentation mask.\n\nEssentially, it’s a process of translating the tile-level information into a single, pixel-level representation, allowing for a more accurate and consistent prediction across the entire image. The evidence highlights that this approach is crucial for dealing with the inherent heterogeneity of gigapixel scans.", "first_token_ms": 22986.5, "total_ms": 37364.4, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q021", "type": "cross_paper", "evidence": [["pathalign", 42], ["med_palm_m", 21], ["med_palm_m", 74], ["radfm", 42], ["med_palm_m", 22]], "answer": "Based on the provided evidence, here’s a breakdown of the studies that had radiologists or pathologists rate generated text and how the rating was organized:\n\n*   **PathAlign:** The evidence suggests PathAlign conducted a vision-language model evaluation and used a scale (1-5) with an option for issues with quality/missing information.\n*   **Towards Generalist Biomedical AI:** The evidence shows that Towards Generalist Biomedical AI used a side-by-side evaluation with raters ranking the quality of generated reports.\n*   **Towards Generalist Foundation Model for Radiology by Leveraging Web-scale 2D and 3D Medical Data:** The evidence indicates that the model generates 0.58 total errors per report, and radiologists are asked to rate these with scores from 0 to 5.\n*   **Towards Generalist Foundation Model for Radiology by Utilizing Web-scale 2D and 3D Medical Data:** The evidence shows that the radiologists have a consistent rating of 2 and 3 for the generated responses.\n\n**Organized Rating Scale:**\n\n*   **1 (Completely inaccurate):**  The text is demonstrably incorrect and doesn't relate to the image.\n*   **2 (Partially accurate):** The text is related to the image but contains critical errors or omissions.\n*   **3 (Mostly accurate):** The text is a reasonable match for the image, but contains minor inaccuracies or misses crucial details.\n*   **4 (Mostly accurate):** The text is a good match for the image, but has some minor inaccuracies or omissions.\n*   **5 (Highly accurate):** The text is a perfect match for the image with no obvious errors or omissions.", "first_token_ms": 19979.2, "total_ms": 36961.7, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q029", "type": "table", "evidence": [["gaze2report", 10], ["gaze2report", 7], ["radfm", 84], ["gaze2report", 9], ["gaze2report", 11]], "answer": "According to the provided evidence, the Gaze2Report model achieved a higher BLEU-n score (0.379) and ROUGE score (0.148) compared to the other models. Specifically, it outperformed the R2GenGPT, EGGCA-Net, and MET model, which all scored 0.183, 0.062, 0.183, and 0.062 respectively.", "first_token_ms": 23037.0, "total_ms": 27458.2, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q037", "type": "multi_section", "evidence": [["conch", 19], ["conch", 35], ["conch", 45], ["conch", 18], ["conch", 8]], "answer": "Okay, here's a response addressing the question based on the provided evidence, focusing on how CONCH tile gigapixel slides and uses the tiles for both slide-level classification and tumor segmentation, drawing on the key takeaways from the text:\n\n**Response:**\n\nCONCH utilizes gigapixel slides and leverages the tiles within them for both classification and segmentation tasks. The core methodology involves dividing the tissue regions of the WSI into smaller image tiles and performing zero-shot classification on each tile. This allows the model to identify distinct regions of interest based on characteristics – a key aspect of the zero-shot approach.  The model then predicts the class label for each tile, and, crucially, aggregates these predictions to produce a slide-level similarity score.  This score is used to determine the class prediction for the entire tile.  To achieve this, the model employs a tiling strategy—dividing the WSI into smaller tiles and averaging the tile-level predictions. This averaging creates a smoother segmentation map and ultimately allows for more accurate predictions.  The model’s performance is evaluated across various datasets (SICAP, DigestPath, and DHMC LUAD), demonstrating a dice score, precision, and recall of 93, 250, and 93, respectively, against ground truth pixel-level annotations, which are reported in Methods.\n\n**In summary, CONCH’s approach is designed to enable seamless slide-level segmentation and classification by intelligently applying zero-shot transfer techniques to gigapixel images. The implementation of tile-level predictions and subsequent aggregation techniques significantly enhances the model's ability to identify and differentiate tissue regions within the WSI.**\n\n---\n\nWould you like me to elaborate on any specific aspect of this response, perhaps focusing on a particular technique or dataset used?", "first_token_ms": 18251.8, "total_ms": 34524.8, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}}
+  ]
+}

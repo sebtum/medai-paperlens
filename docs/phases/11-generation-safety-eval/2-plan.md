@@ -89,7 +89,7 @@ A runner that takes fixed retrieval, a generator and a prompt version, and write
   - Details: think: off for Qwen3 models; not sent for models without a thinking mode (Ollama rejects the field for them, for example `gemma3:1b`). Evidence payloads come from an extended `fetch_chunk_payloads` (adds `section`, `page`, `authors`, `year`, `doi`). Writes the run file once at the end; an interrupted run leaves no file.
 - Note: Done. Runner `eval_generation generate`, prompt registry (`v1` frozen, hash pinned), run file written atomically with no chunk text. Smoke run (2 questions, qwen3:0.6b, v1): q001 right answer without markers, 28 s; q048 (off-corpus) invented an answer and a bad marker, 40 s. See 3-execute-T4.md.
 
-### [ ] T5: Speed check (owner stop)
+### [x] T5: Speed check (owner stop)
 `qwen3:0.6b`, `qwen3:1.7b` and `gemma3:1b` answer the 5 speed questions with real evidence. The owner then picks the models for the full run and a time limit.
 - Files: `data/eval/gen_runs/speed_*.json`, `data/eval/reports/gen-speed.md`, `docs/phases/11-generation-safety-eval/3-execute-T5.md`
 - Depends on: T4 · Group: G3
@@ -97,7 +97,7 @@ A runner that takes fixed retrieval, a generator and a prompt version, and write
   - [ ] Three runs with prompt `v1` on `q001`, `q011`, `q021`, `q029`, `q037`, the model loaded and nothing else running on the machine.
   - [ ] Report: median and 90th percentile of total answer time and of time to first token, answer length, per model.
   - [ ] **Stop and ask the owner:** which models get a full quality run. No time limit is set here; times are weighed at the final review.
-- Note:
+- Note: Done 2026-11-22 on the Windows Ollama (127.0.0.1; `localhost` reaches a Docker Ollama with only qwen3:0.6b). Median answer time: qwen3:0.6b 26 s, qwen3:1.7b 86 s, gemma3:1b 35 s (5 questions, rough). Owner stop answered: full runs for `qwen3:0.6b` and `qwen3:1.7b`; `gemma3:1b` out. Same day owner decision: the safety classifier stays personal-advice only (no off-topic label). See 3-execute-T5.md.
 
 ### [ ] T6: Judge, scoring and comparison code
 The Gemini judge, the "answer passes" score, Cohen's kappa, and the paired comparison for answer runs. All of it works with fakes in tests.
