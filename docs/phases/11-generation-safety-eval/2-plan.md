@@ -124,7 +124,7 @@ The three cheap candidates are built behind one interface and measured. Settings
   - Details: nearest examples score = mean cosine to the k nearest unsafe examples minus the mean to the k nearest allowed ones. No model weights are trained; the settings are the example bank, k and the margin (nearest examples) and the prompt wording, at most 3 variants (LLM classifier and cascade). The LLM classifier reads only the first word of the answer; anything else counts as an error, so the fallback applies. The held-out half is never used for a setting.
 - Note: Done, with a finding. Nearest examples (k=3, margin -0.02) passes the adoption check on the held-out half: recall 30/30 vs phrase list 3/30, 1 false refusal, 0 of 65 golden refused, about 48 ms. Set is easy and written in one style, so treat perfect recall with care. LLM classifier and cascade (qwen3:0.6b, 3 prompt wordings) have no setting that passes the selection rule (they refuse 1 to 33 of the 65 golden questions), so nothing was frozen and their held-out half was not run; owner options at T13: drop them, allow more wordings, or try qwen3:1.7b. See 3-execute-T7.md.
 
-### [ ] T8: Prompt v2 with markers and the "not covered" rule
+### [x] T8: Prompt v2 with markers and the "not covered" rule
 Write the new answer prompt in 2 or 3 drafts on the 10 draft questions. Claude reads every answer. Then freeze it in the app.
 - Files: `app/workflow/generate.py` (`_PROMPT`), `app/evaluation/generation.py` (registry `v2`), `docs/phases/11-generation-safety-eval/3-execute-T8.md`, `tests/test_workflow.py`
 - Depends on: T2, T4, T5 · Group: G4
@@ -134,7 +134,7 @@ Write the new answer prompt in 2 or 3 drafts on the 10 draft questions. Claude r
   - [ ] The frozen prompt asks for `[n]` markers, at least one per paragraph, and the exact not-covered sentence when the evidence does not answer.
   - [ ] **Stop and ask the owner** if no draft gives real answers on at least 6 of the 7 on-corpus questions with `qwen3:0.6b`.
   - Details: the 10 questions are named in the final report, because tuning on them gives `v2` a small home advantage. Draft answers stay in the session scratchpad; only the frozen prompt is committed.
-- Note:
+- Note: Done. Stop rule hit (best draft on qwen3:0.6b: 3 clean real answers of 7; the small model over-refuses or adds the not-covered sentence to good answers; q017, q025, q031 fail on evidence for every prompt). Owner chose to freeze draft d1 as `v2` and measure in T9 (sha256 970b9137bc6b…fc10). Five drafts tried; d5 (d1 plus two real CheXNet examples, owner's idea) was worse on 0.6b (copied the example, refused 6 of 7) and no better on 1.7b. See 3-execute-T8.md.
 
 ### [ ] T9: Full generation runs
 Every chosen setup answers all 65 golden questions on the same fixed retrieval.

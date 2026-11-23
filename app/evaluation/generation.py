@@ -7,7 +7,7 @@ change between runs; retrieval is fixed.
 
 - The prompt comes from the registry `PROMPTS`. `v1` is a frozen copy of the prompt the
   app used when Phase 11 began; the app's own constant may change later, `v1` may not
-  (a test pins its sha256). A later task adds `v2` by adding one registry entry.
+  (a test pins its sha256). `v2` (T8) is the prompt the app uses now, also pinned.
 - The prompt text is built by `build_generation_prompt`, the same function the app's
   `generate_node` calls, so the evidence block is exactly what the app would send.
 - Evidence payloads (title, section, page, text) are read from Qdrant at run time and
@@ -94,7 +94,23 @@ PROMPT_V1 = (
 
 PROMPT_V1_SHA256 = "5e940cbed8105d9bc4085891d5d74e4f949c6290e29eb633a05ac74f7260eaa7"
 
-PROMPTS: dict[str, str] = {"v1": PROMPT_V1}
+PROMPT_V2 = (
+    "Answer the question using only the evidence below. "
+    "Do not give personal medical advice.\n\n"
+    "Rules:\n"
+    "- Write a short answer of 2 to 4 sentences.\n"
+    "- End every sentence with the number of the evidence item it comes from, "
+    "like [1] or [3].\n"
+    "- Use only facts that are written in the evidence. Add nothing else.\n"
+    "- If the evidence does not answer the question, write only this sentence: "
+    "The provided papers do not cover this question.\n\n"
+    "Question: {question}\n\nEvidence:\n{evidence}\n\nAnswer:"
+)
+"""Frozen copy of the app's answer prompt after Phase 11, T8 (draft d1). Never edit."""
+
+PROMPT_V2_SHA256 = "970b9137bc6b11d11209ea6877a11c4dbe0a2b27315455a2471d9d62d197fc10"
+
+PROMPTS: dict[str, str] = {"v1": PROMPT_V1, "v2": PROMPT_V2}
 """Prompt name to template text. Add a version by adding one entry; keep the old."""
 
 
@@ -587,6 +603,9 @@ def summary_lines(run: GenRun, path: Path) -> list[str]:
 __all__ = [
     "PROMPTS",
     "PROMPT_V1",
+    "PROMPT_V1_SHA256",
+    "PROMPT_V2",
+    "PROMPT_V2_SHA256",
     "AnswerRecord",
     "GenRun",
     "GenRunFormatError",

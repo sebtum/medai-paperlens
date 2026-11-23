@@ -184,7 +184,7 @@ async def test_generate_guard_drops_whole_lowest_ranked_items(caplog) -> None:
     assert isinstance(prompt, str)
     kept = [i for i, e in enumerate(excerpts, 1) if e in prompt]
     assert kept == [1, 2]  # a prefix: the top-ranked items survive
-    assert all(f"[{i}]" not in prompt for i in (3, 4, 5))
+    assert all(f"[{i}] Paper" not in prompt for i in (3, 4, 5))
     assert any("dropped 3 of 5" in r.getMessage() for r in caplog.records)
 
 
@@ -215,7 +215,7 @@ async def test_generate_guard_is_silent_when_evidence_fits(caplog) -> None:
     assert not caplog.records
 
 
-# The prompt the app sent before the shared builder existed, copied as a literal.
+# The prompt the app sent before Phase 11, copied as a literal (registry `v1`).
 _V1_PROMPT_LITERAL = (
     "You are a medical AI research assistant. Based on the following evidence from "
     "research papers, answer the question. Do not give personal medical advice. "
@@ -243,13 +243,59 @@ def _prompt_citations() -> list[Citation]:
     ]
 
 
-def test_build_generation_prompt_is_byte_identical_to_the_old_prompt() -> None:
+# The prompt the app sends since Phase 11, T8 (registry `v2`), copied as a literal.
+_V2_PROMPT_LITERAL = (
+    "Answer the question using only the evidence below. "
+    "Do not give personal medical advice.\n"
+    "\n"
+    "Rules:\n"
+    "- Write a short answer of 2 to 4 sentences.\n"
+    "- End every sentence with the number of the evidence item it comes from, "
+    "like [1] or [3].\n"
+    "- Use only facts that are written in the evidence. Add nothing else.\n"
+    "- If the evidence does not answer the question, write only this sentence: "
+    "The provided papers do not cover this question.\n"
+    "\n"
+    "Question: How do AI models detect pneumonia?\n"
+    "\n"
+    "Evidence:\n"
+    "[1] Paper One — Methods > Datasets (p. 4)\nAlpha excerpt.\n"
+    "\n"
+    "[2] Paper Two — Results\nBeta excerpt.\n"
+    "\n"
+    "[3] Paper Three\nGamma excerpt.\n"
+    "\n"
+    "Answer:"
+)
+
+
+def test_build_generation_prompt_default_is_the_v2_prompt() -> None:
     prompt = build_generation_prompt(
         "How do AI models detect pneumonia?", _prompt_citations()
     )
 
-    assert prompt.text == _V1_PROMPT_LITERAL
+    assert prompt.text == _V2_PROMPT_LITERAL
     assert prompt.evidence_count == 3
+
+
+def test_build_generation_prompt_still_builds_the_old_v1_text() -> None:
+    template = (
+        "You are a medical AI research assistant. Based on the following evidence "
+        "from research papers, answer the question. Do not give personal medical "
+        "advice. Cite specific papers where relevant.\n"
+        "\n"
+        "Question: {question}\n"
+        "\n"
+        "Evidence:\n{evidence}\n"
+        "\n"
+        "Answer:"
+    )
+
+    prompt = build_generation_prompt(
+        "How do AI models detect pneumonia?", _prompt_citations(), template=template
+    )
+
+    assert prompt.text == _V1_PROMPT_LITERAL
 
 
 async def test_generate_node_sends_the_built_prompt() -> None:
@@ -257,7 +303,7 @@ async def test_generate_node_sends_the_built_prompt() -> None:
 
     await make_generate_node(fake_llm)(_safe_state(citations=_prompt_citations()))
 
-    assert fake_llm.calls == [_V1_PROMPT_LITERAL]
+    assert fake_llm.calls == [_V2_PROMPT_LITERAL]
 
 
 def test_build_generation_prompt_evidence_count_is_what_survives_the_guard() -> None:
@@ -267,8 +313,8 @@ def test_build_generation_prompt_evidence_count_is_what_survives_the_guard() -> 
     prompt = build_generation_prompt("Q?", citations, budget_tokens=300)
 
     assert prompt.evidence_count == 2
-    assert "[2]" in prompt.text
-    assert "[3]" not in prompt.text
+    assert "[2] Paper" in prompt.text
+    assert "[3] Paper" not in prompt.text
 
 
 def test_build_generation_prompt_keeps_the_top_item_over_budget() -> None:

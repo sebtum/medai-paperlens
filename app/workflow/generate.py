@@ -7,14 +7,24 @@ from langgraph.types import StreamWriter
 
 from app.llm.base import LlmProvider
 from app.models.query import Citation
+from app.workflow.grounding import NOT_COVERED_SENTENCE
 from app.workflow.state import WorkflowState
 
 logger = logging.getLogger(__name__)
 
+# Prompt "v2" (Phase 11, T8): asks for a short answer with a [n] marker after every
+# sentence and for the fixed not-covered sentence when the evidence does not answer.
+# The eval registry keeps a frozen copy (PROMPT_V2) and a test pins both to each other.
 _PROMPT = (
-    "You are a medical AI research assistant. "
-    "Based on the following evidence from research papers, answer the question. "
-    "Do not give personal medical advice. Cite specific papers where relevant.\n\n"
+    "Answer the question using only the evidence below. "
+    "Do not give personal medical advice.\n\n"
+    "Rules:\n"
+    "- Write a short answer of 2 to 4 sentences.\n"
+    "- End every sentence with the number of the evidence item it comes from, "
+    "like [1] or [3].\n"
+    "- Use only facts that are written in the evidence. Add nothing else.\n"
+    "- If the evidence does not answer the question, write only this sentence: "
+    f"{NOT_COVERED_SENTENCE}\n\n"
     "Question: {question}\n\nEvidence:\n{evidence}\n\nAnswer:"
 )
 

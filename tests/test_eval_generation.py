@@ -17,6 +17,8 @@ from app.evaluation.compare import QuestionRun, RunMeta, RunRecord, save_run
 from app.evaluation.generation import (
     PROMPT_V1,
     PROMPT_V1_SHA256,
+    PROMPT_V2,
+    PROMPT_V2_SHA256,
     PROMPTS,
     WARMUP_PROMPT,
     GenerateOptions,
@@ -37,7 +39,7 @@ from app.evaluation.target import fetch_chunk_payloads
 from app.llm.ollama import OllamaClient
 from app.models.query import Citation
 from app.retrieval.ingestion import point_id
-from app.workflow.generate import build_generation_prompt
+from app.workflow.generate import _PROMPT, build_generation_prompt
 from scripts import eval_generation as cli
 
 COLLECTION = "papers"
@@ -239,8 +241,20 @@ def test_prompt_v1_is_pinned() -> None:
     )
 
 
-def test_registry_has_v1_and_no_v2_yet() -> None:
-    assert set(PROMPTS) == {"v1"}
+def test_prompt_v2_is_pinned() -> None:
+    assert hashlib.sha256(PROMPT_V2.encode("utf-8")).hexdigest() == PROMPT_V2_SHA256
+    assert prompt_sha256(PROMPTS["v2"]) == PROMPT_V2_SHA256
+    assert PROMPT_V2_SHA256 == (
+        "970b9137bc6b11d11209ea6877a11c4dbe0a2b27315455a2471d9d62d197fc10"
+    )
+
+
+def test_prompt_v2_is_the_apps_prompt() -> None:
+    assert PROMPT_V2 == _PROMPT
+
+
+def test_registry_has_v1_and_v2() -> None:
+    assert set(PROMPTS) == {"v1", "v2"}
 
 
 async def test_unknown_prompt_is_a_run_error(tmp_path: Path) -> None:
