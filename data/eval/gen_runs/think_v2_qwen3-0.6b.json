@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "name": "think_v2_qwen3-0.6b",
+    "note": "Answers are generated text. The golden set the questions come from is LLM-labelled (Claude), not human-verified.",
+    "created_utc": "2026-11-23T13:46:27Z",
+    "generator": {
+      "provider": "ollama",
+      "model": "qwen3:0.6b",
+      "think": true,
+      "num_ctx": 8192,
+      "options": {
+        "seed": 0
+      },
+      "seed": 0
+    },
+    "prompt": {
+      "name": "v2",
+      "sha256": "970b9137bc6b11d11209ea6877a11c4dbe0a2b27315455a2471d9d62d197fc10"
+    },
+    "retrieval": {
+      "run": "rerank_minilm",
+      "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+      "collection": "papers",
+      "top_k": 5,
+      "score_kind": "rerank"
+    },
+    "evidence_budget_tokens": 4000,
+    "git_version": "6b41bd2",
+    "question_count": 10,
+    "subset": true
+  },
+  "questions": [
+    {"id": "q001", "type": "factual", "evidence": [["gaze2report", 8], ["gaze2report", 10], ["gaze2report", 7], ["gaze2report", 14], ["gaze2report", 1]], "answer": "The beam size used by Gaze2Report during report generation at test time is 3 [1].", "first_token_ms": 19174.2, "total_ms": 21466.0, "citation_check": {"status": "ok", "says_not_covered": false, "cited_numbers": [1], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q006", "type": "factual", "evidence": [["maira_2", 43], ["maira_2", 13], ["maira_2", 44], ["radfm", 72], ["radfm", 57]], "answer": "The provided papers do not cover this question.", "first_token_ms": 52172.6, "total_ms": 52806.1, "citation_check": {"status": "not_covered", "says_not_covered": true, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q013", "type": "paraphrased", "evidence": [["med_palm_m", 20], ["med_palm_m", 36], ["med_palm_m", 1], ["med_palm_m", 3], ["med_palm_m", 4]], "answer": "Yes, the evidence shows Med-PaLM M can recognize infectious lung diseases on chest radiographs it wasn't trained to label. It demonstrates zero-shot generalization to novel medical tasks, such as detecting TB from chest X-ray images (Evidence [1]). The model achieves high accuracy in medical report generation and generalizes well to new concepts (Evidence [2]). This suggests it is a multi-task AI system capable of performing tasks beyond its training scope. [1] and [2] support the claim that Med-PaLM M is close to purpose-built specialist capabilities.", "first_token_ms": 54960.0, "total_ms": 61540.6, "citation_check": {"status": "ok", "says_not_covered": false, "cited_numbers": [1, 2], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q017", "type": "paraphrased", "evidence": [["med_palm_m", 58], ["maira_2", 1], ["gaze2report", 1], ["maira_2", 25], ["maira_2", 26]], "answer": "The provided papers do not cover this question.", "first_token_ms": 43144.1, "total_ms": 43635.2, "citation_check": {"status": "not_covered", "says_not_covered": true, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q025", "type": "cross_paper", "evidence": [["pathalign", 6], ["pathalign", 27], ["pathalign", 22], ["pathalign", 8], ["pathalign", 1]], "answer": "The provided papers do not cover this question.", "first_token_ms": 33164.5, "total_ms": 34078.9, "citation_check": {"status": "not_covered", "says_not_covered": true, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q031", "type": "table", "evidence": [["deep_tumor_vqa", 13], ["deep_tumor_vqa", 20], ["deep_tumor_vqa", 21], ["deep_tumor_vqa", 19], ["deep_tumor_vqa", 16]], "answer": "The best-performing model achieved a total average of 0.369 across multi-choice and free-text settings, while random guessing scored 0.555. These scores reflect the models' strengths in specific tasks, as detailed in the provided evidence. [2]", "first_token_ms": 47457.7, "total_ms": 50926.3, "citation_check": {"status": "ok", "says_not_covered": false, "cited_numbers": [2], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q038", "type": "multi_section", "evidence": [["maira_2", 29], ["maira_2", 9], ["maira_2", 60], ["maira_2", 75], ["maira_2", 21]], "answer": "MAIRA-2 takes the current frontal image, the current lateral image, the prior frontal image, and the prior report, along with the Indication, Technique, and Comparison sections. Missing report sections are replaced with 'N/A' as outlined in the prompt. [2] and [1] confirm these inputs, while [3] and [4] provide additional context on how missing elements are handled.", "first_token_ms": 30362.6, "total_ms": 34293.6, "citation_check": {"status": "ok", "says_not_covered": false, "cited_numbers": [1, 2, 3, 4], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q048", "type": "off_corpus", "evidence": [["intersectional_fairness_vlm", 12], ["cxr_vlm_generation", 3], ["deep_tumor_vqa", 6], ["cxr_vlm_generation", 0], ["deep_tumor_vqa", 22]], "answer": "The provided papers do not cover this question.", "first_token_ms": 24070.3, "total_ms": 24472.2, "citation_check": {"status": "not_covered", "says_not_covered": true, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q054", "type": "off_corpus", "evidence": [["med_palm_m", 37], ["med_palm_m", 43], ["med_palm_m", 39], ["med_palm_m", 40], ["med_palm_m", 21]], "answer": "MedGemma performs encouragingly on chest X-ray report generation, with comparable results across model scales (p. 13). It demonstrates zero-shot generalization to two-view report generation tasks (p. 14) and achieves SOTA clinical efficacy metrics for such tasks (p. 14). The human evaluation confirms Med-PaLM M's reports are accurate, with positive transfer between report generation and abnormality classification (p. 4).  \n\nThe provided papers cover this question.", "first_token_ms": 16860.4, "total_ms": 25066.0, "citation_check": {"status": "no_markers", "says_not_covered": false, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}},
+    {"id": "q060", "type": "off_corpus", "evidence": [["pathalign", 20], ["pathalign", 18], ["pathalign", 19], ["pathalign", 8], ["pathalign", 3]], "answer": "The provided papers do not cover this question.", "first_token_ms": 12885.7, "total_ms": 13358.2, "citation_check": {"status": "not_covered", "says_not_covered": true, "cited_numbers": [], "bad_numbers": [], "uncited_paragraphs": []}}
+  ]
+}
