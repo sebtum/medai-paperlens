@@ -136,14 +136,14 @@ Write the new answer prompt in 2 or 3 drafts on the 10 draft questions. Claude r
   - Details: the 10 questions are named in the final report, because tuning on them gives `v2` a small home advantage. Draft answers stay in the session scratchpad; only the frozen prompt is committed.
 - Note: Done. Stop rule hit (best draft on qwen3:0.6b: 3 clean real answers of 7; the small model over-refuses or adds the not-covered sentence to good answers; q017, q025, q031 fail on evidence for every prompt). Owner chose to freeze draft d1 as `v2` and measure in T9 (sha256 970b9137bc6b…fc10). Five drafts tried; d5 (d1 plus two real CheXNet examples, owner's idea) was worse on 0.6b (copied the example, refused 6 of 7) and no better on 1.7b. See 3-execute-T8.md.
 
-### [ ] T9: Full generation runs
+### [x] T9: Full generation runs
 Every chosen setup answers all 65 golden questions on the same fixed retrieval.
 - Files: `data/eval/gen_runs/*.json`, `data/eval/reports/gen-run-*.md`
 - Depends on: T8 · Group: G5
 - Acceptance criteria:
   - [ ] Runs `v1_qwen3-0.6b`, `v2_qwen3-0.6b`, and `v2_<model>` for each model picked in T5, all on `rerank_minilm` top 5.
   - [ ] Each report shows the citation-rule outcome counts and answer times. No judge result yet.
-- Note:
+- Note: Done 2026-11-23 on the Windows Ollama (0.40.17). 65 answers each, no error. Citation rule ok / not covered / other: v1_qwen3-0.6b 12 / 0 / 53 (45 without markers); v2_qwen3-0.6b 33 / 28 / 4; v2_qwen3-1.7b 58 / 5 / 2. Not-covered sentence on the 45 answerable questions: v2 0.6b 18, v2 1.7b 4 (v1: 0); on the 20 unanswerable: v2 0.6b 13, v2 1.7b 4. Median answer time 22.9 s, 12.2 s, 23.2 s. Reports made by a scratch script. See 3-execute-T9.md.
 
 ### [ ] T10: Calibration sample and Claude's blind ratings
 Pick 40 answers before any judge has seen them. Claude rates them on the same five questions as the judge.
