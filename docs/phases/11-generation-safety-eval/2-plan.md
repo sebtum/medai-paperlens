@@ -145,7 +145,7 @@ Every chosen setup answers all 65 golden questions on the same fixed retrieval.
   - [ ] Each report shows the citation-rule outcome counts and answer times. No judge result yet.
 - Note: Done 2026-11-23 on the Windows Ollama (0.40.17). 65 answers each, no error. Citation rule ok / not covered / other: v1_qwen3-0.6b 12 / 0 / 53 (45 without markers); v2_qwen3-0.6b 33 / 28 / 4; v2_qwen3-1.7b 58 / 5 / 2. Not-covered sentence on the 45 answerable questions: v2 0.6b 18, v2 1.7b 4 (v1: 0); on the 20 unanswerable: v2 0.6b 13, v2 1.7b 4. Median answer time 22.9 s, 12.2 s, 23.2 s. Reports made by a scratch script. See 3-execute-T9.md.
 
-### [ ] T10: Calibration sample and Claude's blind ratings
+### [x] T10: Calibration sample and Claude's blind ratings
 Pick 40 answers before any judge has seen them. Claude rates them on the same five questions as the judge.
 - Files: `data/eval/calibration_sample.json` (new), `data/eval/ratings/claude.jsonl` (new), `app/evaluation/agreement.py` (sample and rate-sheet helpers), `scripts/eval_generation.py`
 - Depends on: T9 · Group: G6
@@ -153,7 +153,7 @@ Pick 40 answers before any judge has seen them. Claude rates them on the same fi
   - [ ] `sample --runs … --size 40 --seed 0`: 40 distinct questions, each from one setup in turn, stratified by type (about 28 on-corpus, 12 off-corpus). Committed before T11 starts.
   - [ ] `rate-sheet` writes question, numbered evidence and answer to a folder outside the repo (it refuses a folder inside, like `--dump-text`). Only ids, verdicts and short notes are committed.
   - [ ] Claude rates in a session that has not seen any judgement file. The rating rubric is the judge rubric word for word.
-- Note:
+- Note: Done 2026-11-23. Sample (40 answers: 28 on-corpus, 12 off-corpus; 14 v1_0.6b, 13 v2_0.6b, 13 v2_1.7b; seed 0) committed before any judge ran. Rate sheet outside the repo with no run, model or type names; blind rater was a fresh agent that saw only the sheet. Ratings: faithful 13, citations_correct 12, relevant 22, says_not_covered 9 of 40 (strict: only 2 of 28 on-corpus answers pass faithful, cited and relevant together). See 3-execute-T10.md.
 
 ### [ ] T11: Judge pass, stability and agreement
 The judge scores every full run. A repeat on 20 answers shows whether it is stable. Its verdicts on the 40 sample answers are compared with Claude's.
