@@ -1,11 +1,13 @@
 """Generation evaluation CLI (Phase 11).
 
 Run as a module:  python -m scripts.eval_generation COMMAND
-with COMMAND one of generate, judge, compare, agreement, stability.
+with COMMAND one of generate, judge, compare, agreement, stability, sample,
+rate-sheet, rate-import.
 
 Only argument parsing, `.env` loading (like scripts/eval_retrieval.py) and printing
 live here. The logic is in `app/evaluation/generation.py` (generate) and
-`app/evaluation/judge.py` (judge, compare, agreement, stability). To add a subcommand:
+`app/evaluation/judge.py` (judge, compare, agreement, stability) and
+`app/evaluation/agreement.py` (sample, rate-sheet, rate-import). To add a subcommand:
 write a `_add_<name>(sub)` function, call it from `build_parser`, and add a branch to
 `_dispatch`. Exit code 1 on any failure; the full message goes to the log.
 """
@@ -20,6 +22,18 @@ from pathlib import Path
 
 import dotenv
 
+from app.evaluation.agreement import (
+    DEFAULT_RATINGS_PATH,
+    DEFAULT_SAMPLE_PATH,
+    DEFAULT_SAMPLE_RUNS,
+    DEFAULT_SAMPLE_SEED,
+    DEFAULT_SAMPLE_SIZE,
+    RateSheetOptions,
+    SampleOptions,
+    rate_import_command,
+    rate_sheet_command,
+    sample_command,
+)
 from app.evaluation.gen_report import (
     render_agreement,
     render_gen_comparison,
@@ -240,6 +254,96 @@ def _add_stability(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     _add_out(stability)
 
 
+def _add_sample(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    sample = sub.add_parser(
+        "sample",
+        help="Pick the calibration answers (ids and hashes only; reads no judgement).",
+    )
+    sample.add_argument(
+        "--runs",
+        nargs="+",
+        default=list(DEFAULT_SAMPLE_RUNS),
+        help="Generation runs taken in turn (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--size",
+        type=int,
+        default=DEFAULT_SAMPLE_SIZE,
+        help="Questions (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SAMPLE_SEED,
+        help="Seed (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--out",
+        default=str(DEFAULT_SAMPLE_PATH),
+        help="Sample file (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--golden",
+        default=str(DEFAULT_GOLDEN),
+        help="Golden JSONL (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--gen-runs-dir",
+        default=str(DEFAULT_GEN_RUNS_DIR),
+        help="Directory of generation run files (default: %(default)s).",
+    )
+    sample.add_argument(
+        "--force", action="store_true", help="Replace an existing sample file."
+    )
+
+
+def _add_rate_sheet(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    sheet = sub.add_parser(
+        "rate-sheet",
+        help="Write the blind rating sheet and key to a folder outside the repo.",
+    )
+    sheet.add_argument(
+        "--sample",
+        default=str(DEFAULT_SAMPLE_PATH),
+        help="Sample (default: %(default)s).",
+    )
+    sheet.add_argument(
+        "--out-dir", required=True, help="Folder outside the repo (holds chunk text)."
+    )
+    sheet.add_argument(
+        "--golden",
+        default=str(DEFAULT_GOLDEN),
+        help="Golden JSONL (default: %(default)s).",
+    )
+    sheet.add_argument(
+        "--runs-dir",
+        default=str(DEFAULT_RUNS_DIR),
+        help="Directory of retrieval run files (default: %(default)s).",
+    )
+    sheet.add_argument(
+        "--gen-runs-dir",
+        default=str(DEFAULT_GEN_RUNS_DIR),
+        help="Directory of generation run files (default: %(default)s).",
+    )
+
+
+def _add_rate_import(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    rate_import = sub.add_parser(
+        "rate-import",
+        help="Check the raw blind ratings and write the ratings file.",
+    )
+    rate_import.add_argument("--raw", required=True, help="ratings_raw.jsonl.")
+    rate_import.add_argument("--key", required=True, help="key.json of the rate sheet.")
+    rate_import.add_argument(
+        "--out",
+        default=str(DEFAULT_RATINGS_PATH),
+        help="Ratings file (default: %(default)s).",
+    )
+    rate_import.add_argument(
+        "--force", action="store_true", help="Replace an existing ratings file."
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.eval_generation",
@@ -251,6 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_compare(sub)
     _add_agreement(sub)
     _add_stability(sub)
+    _add_sample(sub)
+    _add_rate_sheet(sub)
+    _add_rate_import(sub)
     return parser
 
 
@@ -347,6 +454,35 @@ def _dispatch(
             )
         )
         return _report_lines(render_stability(stability), args.out)
+    if args.command == "sample":
+        return sample_command(
+            SampleOptions(
+                runs=tuple(args.runs),
+                size=args.size,
+                seed=args.seed,
+                out=Path(args.out),
+                golden_path=Path(args.golden),
+                gen_runs_dir=Path(args.gen_runs_dir),
+                force=args.force,
+            )
+        )
+    if args.command == "rate-sheet":
+        return asyncio.run(
+            rate_sheet_command(
+                RateSheetOptions(
+                    out_dir=Path(args.out_dir),
+                    sample=Path(args.sample),
+                    golden_path=Path(args.golden),
+                    runs_dir=Path(args.runs_dir),
+                    gen_runs_dir=Path(args.gen_runs_dir),
+                ),
+                judge_services,
+            )
+        )
+    if args.command == "rate-import":
+        return rate_import_command(
+            Path(args.raw), Path(args.key), Path(args.out), force=args.force
+        )
     raise AssertionError(f"unhandled command {args.command!r}")
 
 

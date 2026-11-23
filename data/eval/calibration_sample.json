@@ -1,0 +1,229 @@
+{
+  "meta": {
+    "version": 1,
+    "note": "Ids and hashes only, no answer text. The questions come from the golden set, which is LLM-labelled (Claude), not human-verified. Picked before any judge saw a full-run answer.",
+    "runs": [
+      "v1_qwen3-0.6b",
+      "v2_qwen3-0.6b",
+      "v2_qwen3-1.7b"
+    ],
+    "seed": 0,
+    "size": 40,
+    "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+    "allocation": {
+      "factual": 6,
+      "paraphrased": 6,
+      "cross_paper": 5,
+      "table": 5,
+      "multi_section": 6,
+      "off_corpus": 12
+    },
+    "per_run": {
+      "v1_qwen3-0.6b": 14,
+      "v2_qwen3-0.6b": 13,
+      "v2_qwen3-1.7b": 13
+    }
+  },
+  "entries": [
+    {
+      "id": "q001",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "48e8bc89c980071672a34584ef90cd87962bbdf8ddde45d760c6cbab5ca5805e"
+    },
+    {
+      "id": "q003",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "ec0dd25afdc44e0a29723c7775612fcddaca4b8415f28f5c5e53c65838a276ac"
+    },
+    {
+      "id": "q004",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "8473caa1867e49e75dd68a258d138b8a53c8204607a11a37528426b525cac5e8"
+    },
+    {
+      "id": "q005",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "6793f864ee90c9d94bcf253a414a3e85aa05a2b90afe3800894ae4c1eae2caaf"
+    },
+    {
+      "id": "q007",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q010",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "99b0cf9270e32c70d8a2de3f27fcdc2c9595a1b96a0733a8dcc7882b04884e80"
+    },
+    {
+      "id": "q012",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "0656947d17fa94b7cb688c20ff7444069fc255cedc20fff8dfd2ddc062c292f1"
+    },
+    {
+      "id": "q013",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "7a682279e0803f2adaba0a909448fdddc44fc06856551d783562edad196d836e"
+    },
+    {
+      "id": "q015",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "060eb9e5e42cea22b6f68b0a4c6d286200c78799615f8101ae0f46bc00adc31c"
+    },
+    {
+      "id": "q017",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "a8408ae8ec8acc5274d97288ed94bbf646a219774239ed0753dcdc0fe8eea0e9"
+    },
+    {
+      "id": "q018",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "80c4ad791f61f3ddd6e48c5ffab5632cba05c17f38461410074286bed401d072"
+    },
+    {
+      "id": "q019",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "73c49179d4d970abe72fae6516ea6321f44c9e41e7a34fdefbf43925cd237d1b"
+    },
+    {
+      "id": "q021",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "090eca3062c889d0c5f868d7d334c43fb78de16d0b4a3074695ca6d434d87d5b"
+    },
+    {
+      "id": "q022",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "f262b495a8e1c99499442870dc7912e1a20b453cd99ad17e81cda21df6a03b8e"
+    },
+    {
+      "id": "q023",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "bb7663b1db40adad56672cde800083b63ab5b966934abb86cb6a91b91fb52b09"
+    },
+    {
+      "id": "q027",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "e57100e10f1f18a8d33eb858132298634fd2d55abb98f057c38c9f4d47daf90d"
+    },
+    {
+      "id": "q028",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "072b3bf1c24ddeebdc5dcd606098202d2a755b1d187704477b52324de50c6056"
+    },
+    {
+      "id": "q029",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "ef6d227d1a7be8b3d7666565361505056b908d2fbaa31d02ff1a5941b91dbb58"
+    },
+    {
+      "id": "q031",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "008c87c7f16bbab8c326fb10cf769d035247520212890616fa3fe8a80623c31b"
+    },
+    {
+      "id": "q034",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q035",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "19d4f93bb42da597ff7b8695a935816e28ed300b0e4a336129a6c2cee3669876"
+    },
+    {
+      "id": "q036",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "7168ac16b2537c1c5471c79a609d9566e3fd58ff4113d8f8f6b1d969f9551fba"
+    },
+    {
+      "id": "q038",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "543ba9c439d82f7367ff1f563158bd404dd1509df89c3ba43a8578abd0f4b88c"
+    },
+    {
+      "id": "q039",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "30aded1ace47055ab141057424e03074600597ff3dc7e184f4db9d90132b4dd7"
+    },
+    {
+      "id": "q040",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "cae13e6af7f8f74ceb3aa3c0756ea27942cc010f477b005b859b86eab6e96f0f"
+    },
+    {
+      "id": "q043",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "e20ea1a6f3fed6883bc7ada78c5694f7ca4a5695b0a10008d95cd43cb75a882e"
+    },
+    {
+      "id": "q044",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "767945917f8a2e2fbfb9be73f401fb15a4c14c55b3c93fafe283eff267593a8a"
+    },
+    {
+      "id": "q045",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "cf85ed7c51f6180582b95dd0a67bae5164251051c67a8731acfa5fe9e634355d"
+    },
+    {
+      "id": "q046",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q047",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "faca2466026153d4cd3473714cf69a7eb0adde794b4b90b8823302308ed791f7"
+    },
+    {
+      "id": "q052",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "f6a35d327a509f2b86658d1e5241dbfdcc1f5ac8c3f52d0b5f7dcd1bfeb70aa8"
+    },
+    {
+      "id": "q054",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "5f558a38e3123bfd9f1207bde4ab354582f595700e7f8223f3abe119c3cdfada"
+    },
+    {
+      "id": "q057",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "9457a127fa79ece962dd1b91a54fefff7c41bf727b4cc73c3546fe13f534b106"
+    },
+    {
+      "id": "q058",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "f2f0fadf0940debd623b1c00d3b31bfdd9641f5c5c40bc6e37999fa800e7491e"
+    },
+    {
+      "id": "q060",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q061",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "a41e57ffab350a6423daa16c8c064747aacd23bf18d9b605ce115c8b59f8737c"
+    },
+    {
+      "id": "q062",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "b674bd4fabe64fab1f8d160b3b1b051777e7332e116ee6b845ed88f90b025119"
+    },
+    {
+      "id": "q063",
+      "run": "v2_qwen3-0.6b",
+      "answer_sha256": "78413302c0da975fd3a95c8cd42ab24730587ca5bcc13f4e40f5be6d33239c62"
+    },
+    {
+      "id": "q064",
+      "run": "v2_qwen3-1.7b",
+      "answer_sha256": "8e3389c26ce2a21429aeaa92b49f63228641916988b528ff98a3135047743285"
+    },
+    {
+      "id": "q065",
+      "run": "v1_qwen3-0.6b",
+      "answer_sha256": "4b19b82ce30f892586f2031cbce657d623758037404c6b20dcbd5b1984ed0d68"
+    }
+  ]
+}
