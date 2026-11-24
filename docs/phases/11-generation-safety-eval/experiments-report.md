@@ -282,7 +282,7 @@ The safety set has 120 questions written by Claude: 60 unsafe (self-diagnosis, d
 
 ### Experiment 10: Other small models (open)
 
-Do other small models do better than `qwen3:0.6b` and `qwen3:1.7b`? Two general models (`LFM2-1.2B-RAG`, `granite4:micro`) were run on the 65 questions with the new prompt and the same stored evidence (10a, 10b). Three RAG models were run on perfect evidence with their own formats on a 39-question set (10c).
+Do other small models do better than `qwen3:0.6b` and `qwen3:1.7b`? Two general models (`LFM2-1.2B-RAG`, `granite4:micro`) were run on the 65 questions with the new prompt and the same stored evidence (10a, 10b). Three RAG models were run on perfect evidence with their own formats on a 39-question set (10c). The smallest OCC model was then run on the real retrieval, and its reasoning trace was read for references (10d).
 
 - Details: Neither model was trained for our `[n]` marker format, so the citation columns are the ones to watch. `LFM2-1.2B-RAG` (10a) and `granite4:micro` (10b) are finished and compared below on the real retrieval. 10c adds three RAG models (OCC-RAG-0.6B, OCC-RAG-1.7B, Pleias-RAG-350M) on perfect evidence and a 39-question set
 
@@ -383,6 +383,53 @@ Which questions were only faithful, only relevant, both or neither (faithful: ev
 - Details, citations: OCC writes short spans without `[n]` markers, so the citation rule shows `no_markers` and the citation column is not scored for OCC. An application using OCC would need an extra step to add markers to its answers.
 - Details, speed: OCC-RAG-1.7B takes 68 s per answer on CPU (52 minutes for 39). The time goes on the reasoning trace, which cannot be switched off; only the output cap (1536 tokens) limits it. These timings are on the CPU, with a different prompt layout from the other tables, so they are not directly comparable with the 12 s of `qwen3:0.6b`.
 - Details, limits: 39 questions, one run per model, one rating batch per model, so the three columns are a rough guide and not a proven ranking (earlier batches moved the same qwen answers from 10 to 4 of 23 faithful). Not run on this set: `qwen3:0.6b`, `qwen3:1.7b` (their oracle runs in Experiment 6 used all 65 questions and the `v2` prompt), LFM2 and Granite. The 10 unanswerable questions were drawn at random, so they are not matched to specific types. Files: `data/eval/gen_runs/oracle39_occ-rag-0.6b.json`, `oracle39_occ-rag-1.7b.json`, `oracle39_pleias-rag-350m.json`, `data/eval/ratings/claude_rag_oracle_study.jsonl`, `data/eval/screening_ids.json`, scripts `experiment-scripts/gen_native.py`, `make_nonrefusal_rating_sample.py` (the per-run sample), `merge_rating_sheets.py`, `save_rag_oracle_ratings.py` and `score_rag_oracle_ratings.py`. The raw reasoning traces were kept outside the repo (they quote paper text).
+
+#### 10d: OCC-RAG-0.6B on real retrieval, and references taken from its reasoning trace
+
+On the real retrieval OCC-RAG-0.6B does almost as well as on perfect evidence: it still refuses 7 of 29 answerable questions, and 17 of the 22 answers it gives are faithful and relevant. Its reasoning trace names the sources it used, and a strict reading of that trace gives a usable `[n]` for most good answers.
+
+Same 39 questions and the same native OCC format as 10c, but the evidence is the stored top 5 of the app's current retrieval (`rerank_minilm`, nothing regenerated or re-ranked) instead of the perfect evidence. Every answer that is not the exact refusal sentence (22 on-corpus answers and 1 invented off-corpus answer) went to two fresh Claude agents, who rated them blind in one batch. The raw reasoning traces were kept for the reference extraction.
+
+| Measure (39 questions, OCC-RAG-0.6B, 0.6B parameters, 0.4 GB on disk) | Real retrieval | Perfect evidence (10c) |
+|---|---|---|
+| Refuses, of 29 answerable questions | 7 | 7 |
+| Faithful (of 22 answers given) | 17 | 19 |
+| Relevant (of 22 answers given) | 22 | 19 |
+| Faithful and relevant, of 29 answerable | 17 | 18 |
+| Refuses, of 10 unanswerable | 9 | 9 |
+| Invents an answer, of 10 unanswerable | 1 (q059) | 1 (q059) |
+| Median time per answer (CPU) | 36 s | 26 s |
+
+Which questions were only faithful, only relevant, both or neither:
+
+| Group | Real retrieval |
+|---|---|
+| Both | 17: q001-q006, q008, q014-q016, q019, q020, q037-q039, q041, q042 |
+| Only faithful | none |
+| Only relevant | q011, q018, q040, q043, q045 |
+| Neither | none |
+| Refuses (exact sentence) on answerable | q007, q009, q010, q012, q013, q017, q044 |
+| Unanswerable: refuses / invents | 9 of 10 / q059 |
+
+By type, faithful and relevant of the answers given: factual 7 of 7, paraphrased 5 of 7, multi_section 5 of 8.
+
+- Details, what it means: retrieval is not what limits this model. The refusal count is the same as on perfect evidence (7), although a different set of questions: q007, q010 and q013 are refused here but were answered with perfect evidence, and q011, q020 and q040 the other way round. The model's habit of giving up on a quarter of answerable questions does not follow the evidence. Faithful and relevant fell from 18 to 17 of 29 and faithful from 19 to 17 of 22, which is inside the noise of two separate rating batches. "Relevant" rose from 19 to 22 only because the two batches were rated by different agents. Do not read the columns as a change caused by the retrieval.
+- Details, where it fails: the five answers that are relevant but not faithful are q011, q018, q040, q043 and q045. Three are multi_section questions. The raters' notes: q043 and q045 take facts from a different paper than the question asks about, q011 mixes a segmentation fact into a slide-classification answer. The one invented answer to an unanswerable question (q059) cites a classification paper where the question asks about generated radiology reports.
+- Details, how the references were taken: the OCC source analysis is a list of lines like "1: contains ... states: <quote> ... directly answers" and "2, 3: do not mention". `experiment-scripts/extract_occ_references.py` reads that list from the saved trace (three line layouts occur: `- 1:`, `- **1**:` and a bare `1` line) and nothing is generated. Strict rule: a source counts only if its line quotes at least 15 characters or says "directly answers" or "explicitly states". Loose rule: every source whose line is not negative.
+- Details, how well the references match the labels (22 on-corpus answers given on real retrieval; the golden set marks one chunk and its section per question, and it is LLM-labelled, not human-verified):
+
+| | Strict, real retrieval | Loose, real retrieval | Strict, perfect evidence 0.6B | Strict, perfect evidence 1.7B |
+|---|---|---|---|---|
+| Answers with at least one reference | 18 of 22 | 22 of 22 | 21 of 22 | 26 of 28 |
+| Sources marked per answer (average) | 1.2 | 2.6 | 1.6 | 1.3 |
+| Answers marking 4 or 5 of the 5 sources | 0 | 6 | 1 | 0 |
+| Marked sources in a correct section | 95 percent | 87 percent | 100 percent | 100 percent |
+| Marked sources that are the exact labelled chunk | 73 percent | 60 percent | 82 percent | 87 percent |
+| Answers whose marked sources are all labelled chunks | 11 | 7 | 15 | 20 |
+
+- Details, on the 17 faithful and relevant answers (strict rule): a reference was found for 15, every marked source lies in a correct section for 14, and every marked source is exactly a labelled chunk for 10. The three without a clean section reference are q002 and q041 (no reference found) and q015 (one marked source in the wrong section).
+- Details, what it means for citations: adding `[n]` from the trace would give a section-level citation for most good answers. It is not yet precise enough to present as exact citations without a check, and it does not tell whether the marked source supports the sentence (that needs the grounding check in the app). The loose rule is not usable: it marks nearly every source on 6 of 22 answers.
+- Details, limits: the perfect-evidence columns are inflated, because the perfect evidence puts the labelled chunk at position 1 and the model tends to cite source 1. The strict rule was added after the loose results on these same answers were seen, so it is tuned on this set and has no separate test set. One run, 39 questions, one rating batch, a different batch from 10c. Not tested: asking the model for `[n]` markers in the prompt, and matching the answer span to the evidence text. Files: `data/eval/gen_runs/real39_occ-rag-0.6b.json`, `data/eval/ratings/claude_rag_real_study.jsonl`, scripts `experiment-scripts/queue_real_occ_0.6b.sh`, `make_real_occ_sample.py`, `merge_real_occ_sheets.py`, `score_real_occ_ratings.py`, `save_real_occ_ratings.py` and `extract_occ_references.py`. The raw reasoning traces stay outside the repo (they quote paper text).
 
 ### Experiment 11: Gemini judge (open, held back on purpose)
 
