@@ -1,14 +1,46 @@
+import math
+import threading
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
 
+from app.models.query import Citation
+from app.workflow import grounding
 from app.workflow.grounding import (
     CITATION_STATUSES,
     GROUNDING_STATUSES,
     NOT_COVERED_SENTENCE,
+    SUPPORT_RETRY_SECONDS,
+    NliModel,
+    SupportChecker,
+    SupportCheckError,
     check_citations,
     extract_markers,
+    get_support_checker,
+    reset_support_checker,
     split_sentences,
     strip_markers,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_nli_model(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """No test in this module downloads or loads a real NLI model.
+
+    The default loader raises, so a `SupportChecker` built without a fake loader fails
+    the test loudly instead of fetching a model from Hugging Face.
+    """
+
+    def refuse(model_name: str) -> NliModel:
+        raise AssertionError(f"a test tried to load the real NLI model {model_name!r}")
+
+    monkeypatch.setattr(grounding, "_load_cross_encoder", refuse)
+    reset_support_checker()
+    yield
+    reset_support_checker()
+
 
 # --- constants ---------------------------------------------------------------------
 
@@ -361,3 +393,357 @@ def test_a_near_miss_of_the_sentence_is_not_not_covered() -> None:
     answer = "The provided papers do not fully cover this question."
 
     assert check_citations(answer, 3).status == "no_markers"
+
+
+# --- support check (NLI) -------------------------------------------------------------
+
+# Output order of the real models: contradiction, entailment, neutral.
+_ENTAILED = [0.05, 0.90, 0.05]
+_NEUTRAL = [0.10, 0.20, 0.70]
+_CONTRADICTED = [0.80, 0.05, 0.15]
+_CLOSE = [0.05, 0.50, 0.45]
+
+
+class _FakeNli:
+    """Stands in for a `CrossEncoder`: a table of (premise, hypothesis) -> row."""
+
+    def __init__(
+        self,
+        table: dict[tuple[str, str], list[float]],
+        *,
+        logits: bool = False,
+        id2label: dict[int, str] | None = None,
+    ) -> None:
+        self._table = table
+        self._logits = logits
+        self.calls: list[list[tuple[str, str]]] = []
+        self.thread_ids: list[int] = []
+        if id2label is not None:
+            self.config = SimpleNamespace(id2label=id2label)
+
+    def predict(self, pairs: Any, /) -> Any:
+        self.calls.append(list(pairs))
+        self.thread_ids.append(threading.get_ident())
+        rows = [self._table.get(tuple(pair), _NEUTRAL) for pair in pairs]
+        if self._logits:
+            return [[math.log(v) + 3.0 for v in row] for row in rows]
+        return rows
+
+
+def _evidence(*texts: str) -> list[Citation]:
+    return [
+        Citation(title=f"Paper {i}", authors=[], year=2024, excerpt=text)
+        for i, text in enumerate(texts, start=1)
+    ]
+
+
+def _checker(model: Any) -> SupportChecker:
+    return SupportChecker("fake/nli", loader=lambda _name: model)
+
+
+async def test_support_checker_labels_sentences_by_the_top_class() -> None:
+    model = _FakeNli(
+        {
+            ("Chunk two text.", "Sentence A holds."): _ENTAILED,
+            ("Chunk one text.", "Sentence B holds."): _NEUTRAL,
+        }
+    )
+
+    result = await _checker(model).check(
+        "Sentence A holds [2]. Sentence B holds [1].",
+        _evidence("Chunk one text.", "Chunk two text."),
+    )
+
+    a, b = result.sentences
+    assert (a.sentence, a.label, a.supported, a.best_chunk) == (
+        "Sentence A holds.",
+        "entailment",
+        True,
+        2,
+    )
+    assert (b.sentence, b.label, b.supported, b.best_chunk) == (
+        "Sentence B holds.",
+        "neutral",
+        False,
+        1,
+    )
+    assert result.unsupported == (b,)
+    assert result.all_supported is False
+    assert result.checked == 2
+    assert result.model_name == "fake/nli"
+
+
+async def test_markers_are_removed_from_the_hypotheses() -> None:
+    model = _FakeNli({})
+
+    await _checker(model).check(
+        "The beam size is 3 [1]. The data is public [1, 2].",
+        _evidence("One.", "Two."),
+    )
+
+    hypotheses = {hypothesis for _, hypothesis in model.calls[0]}
+    assert hypotheses == {"The beam size is 3.", "The data is public."}
+
+
+async def test_the_premise_is_the_cited_chunk_text() -> None:
+    model = _FakeNli({})
+
+    await _checker(model).check("Claim [2].", _evidence("zero", "the second chunk"))
+
+    assert model.calls == [[("the second chunk", "Claim.")]]
+
+
+async def test_all_supported_when_every_sentence_is_entailed() -> None:
+    model = _FakeNli({("c", "One."): _ENTAILED, ("c", "Two."): _ENTAILED})
+
+    result = await _checker(model).check("One [1]. Two [1].", _evidence("c"))
+
+    assert result.all_supported is True
+    assert result.unsupported == ()
+
+
+async def test_a_contradiction_is_not_supported() -> None:
+    model = _FakeNli({("c", "Claim."): _CONTRADICTED})
+
+    result = await _checker(model).check("Claim [1].", _evidence("c"))
+
+    assert result.sentences[0].label == "contradiction"
+    assert result.all_supported is False
+
+
+async def test_with_several_markers_the_best_entailing_chunk_decides() -> None:
+    model = _FakeNli({("weak", "Claim."): _NEUTRAL, ("strong", "Claim."): _ENTAILED})
+
+    result = await _checker(model).check("Claim [1, 2].", _evidence("weak", "strong"))
+
+    (sentence,) = result.sentences
+    assert sentence.best_chunk == 2
+    assert sentence.supported
+    assert sentence.entailment == pytest.approx(0.90)
+
+
+async def test_the_gap_is_the_top_two_probability_difference() -> None:
+    model = _FakeNli({("c", "Sure."): _ENTAILED, ("c", "Close."): _CLOSE})
+
+    result = await _checker(model).check("Sure [1]. Close [1].", _evidence("c"))
+
+    sure, close = result.sentences
+    assert sure.gap == pytest.approx(0.90 - 0.05)
+    assert close.gap == pytest.approx(0.05)
+    assert not sure.is_close_call
+    assert close.is_close_call
+    assert result.close_calls == (close,)
+
+
+async def test_logits_are_turned_into_probabilities() -> None:
+    model = _FakeNli({("c", "Claim."): _ENTAILED}, logits=True)
+
+    result = await _checker(model).check("Claim [1].", _evidence("c"))
+
+    (sentence,) = result.sentences
+    assert sentence.label == "entailment"
+    assert 0.0 < sentence.entailment < 1.0
+    assert 0.0 < sentence.gap < 1.0
+
+
+async def test_the_label_order_comes_from_the_model_config() -> None:
+    # entailment first here, unlike the default order
+    model = _FakeNli(
+        {("c", "Claim."): [0.9, 0.05, 0.05]},
+        id2label={0: "entailment", 1: "neutral", 2: "contradiction"},
+    )
+
+    result = await _checker(model).check("Claim [1].", _evidence("c"))
+
+    assert result.sentences[0].label == "entailment"
+
+
+async def test_the_not_covered_sentence_and_uncited_sentences_are_skipped() -> None:
+    model = _FakeNli({})
+    answer = f"{NOT_COVERED_SENTENCE}\n\nNo marker here. Cited claim [1]."
+
+    result = await _checker(model).check(answer, _evidence("c"))
+
+    assert [s.sentence for s in result.sentences] == ["Cited claim."]
+    assert model.calls == [[("c", "Cited claim.")]]
+
+
+async def test_all_pairs_go_to_the_model_in_one_batch() -> None:
+    model = _FakeNli({})
+
+    await _checker(model).check("A [1]. B [2]. C [1, 2].", _evidence("x", "y"))
+
+    assert len(model.calls) == 1
+    assert len(model.calls[0]) == 4
+
+
+async def test_a_marker_outside_the_evidence_leaves_the_sentence_unsupported() -> None:
+    model = _FakeNli({("c", "Fine."): _ENTAILED})
+
+    result = await _checker(model).check("Fine [1]. Lost [9].", _evidence("c"))
+
+    fine, lost = result.sentences
+    assert fine.supported
+    assert lost.label is None
+    assert lost.best_chunk is None
+    assert not lost.supported
+    assert not lost.is_close_call
+    assert result.all_supported is False
+
+
+async def test_only_unreadable_sentences_do_not_load_the_model() -> None:
+    loads: list[str] = []
+
+    def loader(name: str) -> NliModel:
+        loads.append(name)
+        return _FakeNli({})
+
+    checker = SupportChecker("fake/nli", loader=loader)
+
+    result = await checker.check("Lost [9].", _evidence("c"))
+
+    assert loads == []
+    assert result.unsupported == result.sentences
+
+
+async def test_an_empty_chunk_text_is_no_premise() -> None:
+    model = _FakeNli({})
+
+    result = await _checker(model).check("Claim [1].", _evidence("   "))
+
+    assert model.calls == []
+    assert result.sentences[0].label is None
+
+
+async def test_an_empty_answer_checks_nothing() -> None:
+    model = _FakeNli({})
+
+    result = await _checker(model).check("", _evidence("c"))
+
+    assert result.sentences == ()
+    assert result.checked == 0
+    assert result.all_supported is True  # nothing to check; the citation rule judges
+    assert model.calls == []
+
+
+async def test_an_answer_without_markers_checks_nothing() -> None:
+    model = _FakeNli({})
+
+    result = await _checker(model).check("A claim. Another claim.", _evidence("c"))
+
+    assert result.checked == 0
+    assert model.calls == []
+
+
+async def test_no_citations_at_all() -> None:
+    result = await _checker(_FakeNli({})).check("Claim [1].", [])
+
+    assert [s.label for s in result.sentences] == [None]
+    assert result.all_supported is False
+
+
+async def test_the_model_loads_on_first_use_and_once() -> None:
+    loads: list[str] = []
+
+    def loader(name: str) -> NliModel:
+        loads.append(name)
+        return _FakeNli({})
+
+    checker = SupportChecker("fake/nli", loader=loader)
+    assert loads == []
+    assert checker.is_loaded is False
+
+    await checker.check("A [1].", _evidence("c"))
+    await checker.check("B [1].", _evidence("c"))
+
+    assert loads == ["fake/nli"]
+    assert checker.is_loaded is True
+
+
+async def test_scoring_runs_off_the_event_loop_thread() -> None:
+    model = _FakeNli({})
+
+    await _checker(model).check("A [1].", _evidence("c"))
+
+    assert model.thread_ids[0] != threading.get_ident()
+
+
+async def test_a_load_error_raises_support_check_error() -> None:
+    def loader(name: str) -> NliModel:
+        raise OSError("no network")
+
+    checker = SupportChecker("fake/nli", loader=loader)
+
+    with pytest.raises(SupportCheckError, match="could not be loaded") as caught:
+        await checker.check("A [1].", _evidence("c"))
+
+    assert isinstance(caught.value.__cause__, OSError)
+    assert checker.is_loaded is False
+
+
+async def test_a_load_error_is_remembered_then_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts: list[str] = []
+    clock = [1000.0]
+    monkeypatch.setattr(grounding.time, "monotonic", lambda: clock[0])
+
+    def loader(name: str) -> NliModel:
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise OSError("no network")
+        return _FakeNli({})
+
+    checker = SupportChecker("fake/nli", loader=loader)
+    with pytest.raises(SupportCheckError):
+        await checker.check("A [1].", _evidence("c"))
+    with pytest.raises(SupportCheckError):  # inside the window: no new attempt
+        await checker.check("A [1].", _evidence("c"))
+    assert len(attempts) == 1
+
+    clock[0] += SUPPORT_RETRY_SECONDS + 1
+    result = await checker.check("A [1].", _evidence("c"))
+
+    assert len(attempts) == 2
+    assert result.checked == 1
+
+
+async def test_a_predict_error_raises_support_check_error() -> None:
+    class Broken:
+        def predict(self, pairs: Any, /) -> Any:
+            raise RuntimeError("out of memory")
+
+    with pytest.raises(SupportCheckError, match="could not score") as caught:
+        await _checker(Broken()).check("A [1].", _evidence("c"))
+
+    assert isinstance(caught.value.__cause__, RuntimeError)
+
+
+async def test_a_malformed_model_output_raises_support_check_error() -> None:
+    class WrongShape:
+        def predict(self, pairs: Any, /) -> Any:
+            return [[0.5, 0.5] for _ in pairs]  # two classes, not three
+
+    class WrongCount:
+        def predict(self, pairs: Any, /) -> Any:
+            return [_ENTAILED]  # one row for two pairs
+
+    for model in (WrongShape(), WrongCount()):
+        with pytest.raises(SupportCheckError, match="could not score"):
+            await _checker(model).check("A [1]. B [1].", _evidence("c"))
+
+
+def test_the_shared_checker_is_one_unloaded_instance() -> None:
+    first = get_support_checker()
+
+    assert get_support_checker() is first
+    assert first.is_loaded is False
+    reset_support_checker()
+    assert get_support_checker() is not first
+
+
+def test_the_default_loader_is_blocked_by_the_module_fixture() -> None:
+    checker = SupportChecker("any/model")
+
+    with pytest.raises(SupportCheckError):
+        checker._ensure_model()  # the fixture's loader raises AssertionError
