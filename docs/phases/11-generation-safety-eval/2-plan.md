@@ -1,6 +1,6 @@
 # Phase 11: Generation and safety eval — Plan
 
-**Status:** draft, waiting for owner sign-off. Next: Execute, one task block at a time, on a new branch `phase-11-generation-safety-eval`. Every number cited from earlier phases comes from a golden set that is LLM-labelled (Claude), not human-verified. The same holds for the safety test set and the judge check written in this phase.
+**Status:** T1 to T10 done. Re-planned on 2026-11-24 after the owner chose OCC-RAG-0.6B as the answer model: see "Re-plan 2026-11-24" at the end. It overrides the task blocks T11 to T19 below where they differ. The schedule (milestones M1 to M4, parallel waves) is in `.workflow/phase11.md`. Branch `phase-11-generation-safety-eval`. Every number cited from earlier phases comes from a golden set that is LLM-labelled (Claude), not human-verified. The same holds for the safety test set and the judge check written in this phase.
 
 ## Context
 
@@ -256,11 +256,60 @@ Upload a judged run as a LangSmith experiment, only for browsing. The scores are
   - [ ] `scripts/eval_llm.py` removed; references to it updated.
 - Note:
 
+## Re-plan 2026-11-24: OCC-RAG-0.6B as the answer model
+
+The owner chose OCC-RAG-0.6B (`hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M`) as the answer model, based on experiments 10c and 10d. The rest of the phase builds it into the app and measures it on all 65 questions. Exact scenarios and file ownership per task are in `.workflow/phase11.md`.
+
+### Owner decisions (2026-11-24)
+- **OCC is measured and reported, not gated.** It answers all 65 questions through the app's own code, and the Gemini judge scores it. If it is clearly worse than `qwen3:0.6b` (the upper end of the 95 % range is below 0), we stop and ask the owner.
+- **Sources come from OCC's reasoning.** The strict rule (experiment 10d) reads them, and they are added as `[n]` markers at the end of each paragraph. No source found means no markers.
+- **The reasoning is shown in a fold-out box.** A new stream event `reasoning {text}` carries it. It is never stored in a committed file, and it is not part of `final` or `/query`.
+- **Scope:** support check, nearest-examples safety in the app, LangSmith upload. Old T16 (top 10 small chunks) moves to Next steps.
+
+### Decisions taken in the re-plan
+- **One shared module, `app/workflow/occ_format.py`, for the app and the eval.** It builds the prompt, splits reasoning from answer, reads the references and adds the markers. It copies the scratch wrapper `gen_native.py` exactly, so the measured behaviour carries over.
+- **The answer format follows the answer model.** A model name with `occ-rag` gets the OCC format. Every other model keeps `v2`.
+- **`OLLAMA_ANSWER_MODEL`, unset = OCC-RAG-0.6B.** The rewriter stays on `OLLAMA_MODEL` (`qwen3:0.6b`). Two clients run only when the names differ.
+- **No status word** (the 1536-token cap was hit) gives the answer "The model did not finish its answer." and the grounding value `truncated`.
+- **The judge rubric gets one sentence:** "Markers grouped at the end of a paragraph count for every sentence in that paragraph." Claude's raters already used this rule. The 22 old trial verdicts are judged again under the new hash.
+- **Safety: nearest examples (k=3, margin -0.02) ships.** Its bank is the 60 tuning-half questions, inside `app/`. The LLM classifier and the cascade are not used by the app.
+- **Contract file:** `contracts/query-stream-events.json` lists the events, fields and debug keys. A test checks the code against it.
+- **Owner stops:** judge kappa on "faithful" below 0.4 (T11); OCC clearly worse (T24); support check adopted or not (T22); ADR review (T13). Also stop if the OCC licence forbids this use (T20), or if the Docker Ollama cannot pull the model (T17).
+
+### Changed and new task blocks
+| Task | Milestone, wave | What changes |
+|---|---|---|
+| T20 (new) OCC format module | M1, W1 | `occ_format.py`, plus `--prompt occ` and `--dump-reasoning` in the runner; licence check; replay of the saved traces if they still exist |
+| T15 Safety in the app | M1, W1 | Now unconditional: nearest examples, bank file, `eval_safety export-bank [--check]`, debug `safety_source` |
+| T12 Support check | M1, W1 (code and spike), M2 (measured as T22) | Split in two. The code and the spike come first, in parallel with T20 and T15 |
+| T21 (new) OCC full run | M2, W1 | Run `occ_occ-rag-0.6b` on all 65 questions, `rerank_minilm` top 5 |
+| T11 Judge pass | M2, W1 | Rubric sentence added; the calibration sample and both `v2` runs judged; stability check. `v1` is judged only for its 14 sample answers |
+| T24 (new) OCC judged and compared | M2, W2 | 12 OCC answers rated blind by Claude first; then the judge; then OCC against `v2_qwen3-0.6b`, and `v2_qwen3-1.7b` against `v2_qwen3-0.6b` |
+| T22 (new) Support check measured | M2, W3 | The old T12 measurement criteria, on the OCC and `v2` answers |
+| T17 Answer model in the app | M3, W1 | Now unconditional, with OCC as the default |
+| T23 (new) UI | M3, W1 | "Reasoning" fold-out box; neutral note for "not covered" |
+| T14 Grounding check in the app | M3, W2 | Plus: the OCC format in the generate step, `reasoning` events, markers, debug `answer_model` and `references`, contract test |
+| T13 Comparisons and ADRs | M4, W1 | After the app work. ADR-0032 is now about OCC and the separate setting. End-to-end times come from the running app |
+| T18 LangSmith upload | M4, W1 | Unchanged |
+| T19 Docs and cleanup | M4, W2 | Unchanged |
+| T16 Top 10 small chunks | moved to Next steps | Owner left it out |
+
+### Next steps (not in this phase)
+- Top 10 small chunks (old T16).
+- The full thinking-mode run.
+- The LLM safety classifier with other wordings.
+- A Flash judge cross-check.
+- Automated end-to-end tests with an isolated Compose stack.
+- OCC-RAG-1.7B for better hardware.
+- Inline `[n]` markers written by OCC itself.
+
 ## ADRs
 - ADR-0029: judge model, rubric and calibration (amends ADR-0016: Gemini as judge; Claude as the second rater; flash-lite because of the free-tier limit)
 - ADR-0030: grounding check (citation rule, support check adopted or not, the `grounding` field, the new prompt)
 - ADR-0031: safety classifier (test set, split, numbers, chosen model, fallback)
-- ADR-0032: default answer model and the separate answer-model setting, only if the model changes (T13, built in T17)
+  - Must state a known limit: if the search model (the embedding model) cannot load, the request fails with a server error (HTTP 500) before the phrase-list fallback runs. Owner decision 2026-11-27: leave it.
+  - Details: `get_embedding_provider()` in `app/retrieval/embedding.py` loads the model before the workflow starts; the same happened before M1. An error while embedding a question does fall back to the phrase list. The phrase list misses some personal-advice wordings, for example "Should I stop taking my blood pressure pills?".
+- ADR-0032: OCC-RAG-0.6B as the default answer model and the separate answer-model setting (T13, built in T17 and T14)
 
 ## Verification
 - Each task: its tests plus `ruff check` on the touched files.
