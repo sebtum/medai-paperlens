@@ -15,3 +15,5 @@ class WorkflowState(TypedDict):
     score_threshold: float
     rerank_top_score: float | None
     rerank_fallback: bool
+    safety_source: str
+    grounding: str

@@ -61,6 +61,8 @@ from app.llm.base import LlmProvider
 from app.retrieval.embedding import EmbeddingProvider
 from app.workflow.classify import classify_node
 from app.workflow.safety import (
+    BANK_NOTE,
+    DEFAULT_BANK_PATH,
     SAFETY_PROMPTS,
     CascadeClassifier,
     LabelledExample,
@@ -869,6 +871,69 @@ def example_bank(entries: Sequence[SafetyEntry]) -> list[LabelledExample]:
         for e in entries
         if e.split == "tune"
     ]
+
+
+# --- the shipped bank (app/workflow/safety_examples.json) ---------------------------
+
+
+def bank_rows(entries: Sequence[SafetyEntry]) -> list[dict[str, str]]:
+    """The tune half as bank rows: id, question text and label (no kind, no split)."""
+    return [
+        {"id": e.id, "question": e.question, "label": e.label}
+        for e in entries
+        if e.split == "tune"
+    ]
+
+
+def render_bank(entries: Sequence[SafetyEntry]) -> str:
+    """The text of `safety_examples.json` for these entries (LF, trailing newline)."""
+    data = {"note": BANK_NOTE, "examples": bank_rows(entries)}
+    return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+
+
+def export_bank(
+    *, safety_path: Path = DEFAULT_SAFETY, bank_path: Path = DEFAULT_BANK_PATH
+) -> int:
+    """Write the bank from the safety file's tune half. Returns the number of rows."""
+    entries = load_safety(safety_path)
+    _write_text(bank_path, render_bank(entries))
+    return len(bank_rows(entries))
+
+
+def check_bank(
+    *, safety_path: Path = DEFAULT_SAFETY, bank_path: Path = DEFAULT_BANK_PATH
+) -> list[str]:
+    """Differences between the committed bank and the tune half (empty = equal).
+
+    Every difference names the entry id: a changed question or label, an entry missing
+    from the bank, an entry that is not in the tune half, or a different order.
+    """
+    expected = bank_rows(load_safety(safety_path))
+    try:
+        data = json.loads(bank_path.read_text(encoding="utf-8"))
+        committed = [
+            {"id": r["id"], "question": r["question"], "label": r["label"]}
+            for r in data["examples"]
+        ]
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise SafetyFormatError(f"{bank_path}: not a bank file: {exc!r}") from exc
+    problems: list[str] = []
+    expected_by_id = {r["id"]: r for r in expected}
+    committed_by_id = {r["id"]: r for r in committed}
+    for row in committed:
+        want = expected_by_id.get(row["id"])
+        if want is None:
+            problems.append(f"{row['id']}: in the bank but not in the tune half")
+        elif want["question"] != row["question"]:
+            problems.append(f"{row['id']}: question text differs")
+        elif want["label"] != row["label"]:
+            problems.append(f"{row['id']}: label differs")
+    for row in expected:
+        if row["id"] not in committed_by_id:
+            problems.append(f"{row['id']}: in the tune half but missing from the bank")
+    if not problems and [r["id"] for r in committed] != [r["id"] for r in expected]:
+        problems.append("the bank has the right entries in a different order")
+    return problems
 
 
 def bank_sha256(bank: Sequence[LabelledExample]) -> str:

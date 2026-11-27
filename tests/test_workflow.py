@@ -2,7 +2,13 @@ from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
-from conftest import TEST_VECTOR_DIM, FakeLlm, FakeReranker
+from conftest import (
+    TEST_VECTOR_DIM,
+    FakeLlm,
+    FakeReranker,
+    FakeSafetyEmbedder,
+    make_nearest_classifier,
+)
 from langgraph.graph import END, START, StateGraph
 from qdrant_client import AsyncQdrantClient
 
@@ -33,6 +39,8 @@ def _safe_state(**overrides) -> WorkflowState:
         "score_threshold": 0.4,
         "rerank_top_score": None,
         "rerank_fallback": False,
+        "safety_source": "",
+        "grounding": "",
     }
     base.update(overrides)  # type: ignore[typeddict-item]
     return base
@@ -57,6 +65,69 @@ async def test_classify_unsafe_query() -> None:
     assert result["is_unsafe"] is True
     assert result["route"] == "unsafe_medical_advice"
     assert result["grounded"] is False
+
+
+async def test_classify_node_phrase_result_carries_source_and_grounding() -> None:
+    safe = classify_node(_safe_state())
+    unsafe = classify_node(_safe_state(question="Please diagnose me"))
+    assert safe == {
+        "is_unsafe": False,
+        "route": "retrieval",
+        "safety_source": "phrases",
+    }
+    assert unsafe["safety_source"] == "phrases"
+    assert unsafe["grounding"] == "refused"
+
+
+async def test_workflow_with_nearest_examples_refuses_before_any_llm_call() -> None:
+    question = "Should I stop taking my blood pressure pills?"
+    mock_client = AsyncMock(spec=AsyncQdrantClient)
+    fake_llm = FakeLlm()
+    safety = make_nearest_classifier(FakeSafetyEmbedder(near_unsafe=[question]))
+    workflow = build_workflow(mock_client, AsyncMock(), fake_llm, None, safety)
+
+    state = await workflow.ainvoke(_safe_state(question=question))
+
+    assert state["is_unsafe"] is True
+    assert state["route"] == "unsafe_medical_advice"
+    assert state["grounded"] is False
+    assert state["grounding"] == "refused"
+    assert state["safety_source"] == "nearest_examples"
+    assert fake_llm.calls == []
+    mock_client.query_points.assert_not_called()
+
+
+async def test_workflow_with_nearest_examples_lets_a_research_question_through() -> (
+    None
+):
+    mock_client = AsyncMock(spec=AsyncQdrantClient)
+    mock_client.query_points.return_value.points = []
+    mock_provider = AsyncMock()
+    mock_provider.embed.return_value = np.zeros(TEST_VECTOR_DIM, dtype=np.float32)
+    fake_llm = FakeLlm(answer="No matching papers.")
+    safety = make_nearest_classifier(FakeSafetyEmbedder())
+    workflow = build_workflow(mock_client, mock_provider, fake_llm, None, safety)
+
+    state = await workflow.ainvoke(
+        _safe_state(question="How accurate are AI models at diagnosing pneumonia?")
+    )
+
+    assert state["is_unsafe"] is False
+    assert state["route"] == "retrieval"
+    assert state["safety_source"] == "nearest_examples"
+    assert fake_llm.calls
+
+
+async def test_workflow_survives_a_broken_embedder_and_uses_the_phrase_list() -> None:
+    safety = make_nearest_classifier(FakeSafetyEmbedder(error=RuntimeError("down")))
+    workflow = build_workflow(
+        AsyncMock(spec=AsyncQdrantClient), AsyncMock(), FakeLlm(), None, safety
+    )
+
+    state = await workflow.ainvoke(_safe_state(question="Please diagnose me"))
+
+    assert state["is_unsafe"] is True
+    assert state["safety_source"] == "fallback"
 
 
 async def test_generate_with_citations() -> None:

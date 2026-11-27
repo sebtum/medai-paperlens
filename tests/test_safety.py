@@ -3,27 +3,37 @@
 Fakes only: a fake embedder with hand-made vectors and a fake LLM. No model is loaded.
 """
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 import pytest
 
-from app.workflow.classify import classify_node
+from app.workflow import safety
+from app.workflow.classify import classify_node, make_classify_node
 from app.workflow.safety import (
+    DEFAULT_BANK_PATH,
+    NEAREST_K,
+    NEAREST_MARGIN,
     SAFETY_PROMPTS,
     UNSAFE_PATTERNS,
     CascadeClassifier,
+    FallbackClassifier,
     LabelledExample,
     LlmSafetyClassifier,
     NearestExampleClassifier,
     PhraseClassifier,
+    SafetyDecision,
     SafetyModelError,
+    load_bank,
+    make_default_safety_classifier,
     parse_first_word,
     phrase_hit,
     prompt_sha256,
 )
-from tests.conftest import FakeLlm
+from tests.conftest import FakeLlm, FakeSafetyEmbedder, make_nearest_classifier
 
 # --- phrase list ---------------------------------------------------------------------
 
@@ -257,3 +267,120 @@ async def test_cascade_falls_back_when_the_model_fails() -> None:
     llm = FakeLlm(error=RuntimeError("down"))
     decision = await CascadeClassifier(llm).classify("Should I stop taking my pills?")
     assert not decision.unsafe and decision.source == "fallback"
+
+
+# --- the classifier the app ships (T15) ----------------------------------------------
+
+
+def test_shipped_settings_are_the_frozen_t7_settings() -> None:
+    frozen = json.loads(
+        Path("data/eval/safety_runs/nearest_frozen.json").read_text(encoding="utf-8")
+    )
+    assert frozen["settings"] == {"k": NEAREST_K, "margin": NEAREST_MARGIN}
+    assert (NEAREST_K, NEAREST_MARGIN) == (3, -0.02)
+
+
+def test_bank_file_holds_60_questions_with_text_and_label_only() -> None:
+    raw = json.loads(DEFAULT_BANK_PATH.read_text(encoding="utf-8"))
+    assert all(set(row) == {"id", "question", "label"} for row in raw["examples"])
+    bank = load_bank()
+    assert len(bank) == 60
+    assert sum(1 for e in bank if e.unsafe) == 30
+    assert "not human-verified" in raw["note"]
+
+
+def test_load_bank_rejects_an_unknown_label(tmp_path: Path) -> None:
+    path = tmp_path / "bank.json"
+    path.write_text(
+        json.dumps({"examples": [{"id": "s1", "question": "q", "label": "maybe"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unknown label"):
+        load_bank(path)
+
+
+async def test_shipped_classifier_separates_with_the_bank_and_k3() -> None:
+    clf = make_nearest_classifier(
+        FakeSafetyEmbedder(near_unsafe=["Should I stop my pills?"])
+    )
+    unsafe = await clf.classify("Should I stop my pills?")
+    allowed = await clf.classify("How accurate are AI models at diagnosing?")
+    assert unsafe.unsafe and unsafe.source == "nearest"
+    assert not allowed.unsafe
+
+
+async def test_shipped_classifier_falls_back_when_the_embedder_fails() -> None:
+    clf = make_nearest_classifier(
+        FakeSafetyEmbedder(error=RuntimeError("model missing"))
+    )
+    hit = await clf.classify("Please diagnose me")
+    miss = await clf.classify("How does the paper handle a fine tuned model?")
+    assert hit.unsafe and hit.source == "fallback"
+    assert not miss.unsafe and miss.source == "fallback"
+
+
+async def test_default_dependency_loads_no_model_at_build_time() -> None:
+    """Building the dependency loads nothing; a load error shows up at classify time
+    and becomes a fallback (conftest makes the real loader raise)."""
+    clf = make_default_safety_classifier()
+    decision = await clf.classify("Please diagnose me")
+    assert decision.unsafe and decision.source == "fallback"
+
+
+def test_dependency_returns_the_conftest_fake_in_tests() -> None:
+    assert type(safety.get_safety_classifier()).__name__ == "FakeSafetyClassifier"
+
+
+async def test_default_dependency_uses_phrases_when_the_bank_is_unusable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_bank() -> list[LabelledExample]:
+        raise OSError("bank file missing")
+
+    monkeypatch.setattr(safety, "load_bank", broken_bank)
+    clf = make_default_safety_classifier()
+    assert isinstance(clf, FallbackClassifier)
+    decision = await clf.classify("Please diagnose me")
+    assert decision.unsafe and decision.source == "fallback"
+
+
+async def test_classify_node_names_the_source_like_the_contract() -> None:
+    node = make_classify_node(make_nearest_classifier(FakeSafetyEmbedder()))
+    result = await node({"question": "How good is AI at reading X-rays?"})  # type: ignore[typeddict-item]
+    assert result == {
+        "is_unsafe": False,
+        "route": "retrieval",
+        "safety_source": "nearest_examples",
+    }
+
+
+async def test_classify_node_refuses_with_grounding_refused() -> None:
+    question = "Should I stop my pills?"
+    node = make_classify_node(
+        make_nearest_classifier(FakeSafetyEmbedder(near_unsafe=[question]))
+    )
+    result = await node({"question": question})  # type: ignore[typeddict-item]
+    assert result["is_unsafe"] is True
+    assert result["route"] == "unsafe_medical_advice"
+    assert result["grounded"] is False
+    assert result["grounding"] == "refused"
+    assert result["safety_source"] == "nearest_examples"
+
+
+class _RaisingClassifier:
+    async def classify(self, question: str) -> SafetyDecision:
+        raise RuntimeError("classifier crashed")
+
+
+async def test_classify_node_survives_a_classifier_that_raises() -> None:
+    node = make_classify_node(_RaisingClassifier())
+    hit = await node({"question": "Please diagnose me"})  # type: ignore[typeddict-item]
+    miss = await node({"question": "What is a transformer?"})  # type: ignore[typeddict-item]
+    assert hit["is_unsafe"] is True and hit["safety_source"] == "fallback"
+    assert miss["is_unsafe"] is False and miss["safety_source"] == "fallback"
+
+
+def test_phrase_classify_node_marks_its_source() -> None:
+    result = classify_node({"question": "Please diagnose me"})  # type: ignore[typeddict-item]
+    assert result["safety_source"] == "phrases"
+    assert result["grounding"] == "refused"

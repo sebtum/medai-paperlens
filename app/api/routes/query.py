@@ -24,6 +24,7 @@ from app.retrieval.embedding import EmbeddingProvider, get_embedding_provider
 from app.retrieval.rerank import Reranker, get_reranker
 from app.workflow.generate import _ERROR_ANSWER
 from app.workflow.graph import build_workflow
+from app.workflow.safety import SafetyClassifier, get_safety_classifier
 from app.workflow.state import WorkflowState
 
 logger = logging.getLogger(__name__)
@@ -44,27 +45,34 @@ def _initial_state(request: QueryRequest) -> WorkflowState:
         "score_threshold": request.score_threshold,
         "rerank_top_score": None,
         "rerank_fallback": False,
+        "safety_source": "",
+        "grounding": "",
     }
 
 
 def _to_response(state: WorkflowState, reranker: Reranker | None) -> QueryResponse:
+    debug: dict[str, Any] = {
+        "route": state["route"],
+        "rewritten": state["rewritten"],
+        # No model ran when the step fell back, so none is named.
+        "rerank_model": (
+            reranker.model_name
+            if reranker is not None and not state["rerank_fallback"]
+            else None
+        ),
+        "rerank_top_score": state["rerank_top_score"],
+        "rerank_fallback": state["rerank_fallback"],
+        "safety_source": state["safety_source"],
+    }
+    if state["grounding"]:
+        # Only the refusal sets it so far; the grounding check comes later.
+        debug["grounding"] = state["grounding"]
     return QueryResponse(
         answer=state["answer"],
         citations=state["citations"],
         confidence=state["confidence"],
         grounded=state["grounded"],
-        debug={
-            "route": state["route"],
-            "rewritten": state["rewritten"],
-            # No model ran when the step fell back, so none is named.
-            "rerank_model": (
-                reranker.model_name
-                if reranker is not None and not state["rerank_fallback"]
-                else None
-            ),
-            "rerank_top_score": state["rerank_top_score"],
-            "rerank_fallback": state["rerank_fallback"],
-        },
+        debug=debug,
     )
 
 
@@ -75,8 +83,9 @@ async def query(
     provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
     llm: Annotated[LlmProvider, Depends(get_llm_provider)],
     reranker: Annotated[Reranker | None, Depends(get_reranker)],
+    safety: Annotated[SafetyClassifier, Depends(get_safety_classifier)],
 ) -> QueryResponse:
-    workflow = build_workflow(client, provider, llm, reranker)
+    workflow = build_workflow(client, provider, llm, reranker, safety)
     state = await workflow.ainvoke(_initial_state(request))
     return _to_response(state, reranker)
 
@@ -88,9 +97,10 @@ async def query_stream(
     provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
     llm: Annotated[LlmProvider, Depends(get_llm_provider)],
     reranker: Annotated[Reranker | None, Depends(get_reranker)],
+    safety: Annotated[SafetyClassifier, Depends(get_safety_classifier)],
 ) -> AsyncIterator[ServerSentEvent]:
     """Run the same workflow as ``/query`` and stream progress as SSE (ADR-0017)."""
-    workflow = build_workflow(client, provider, llm, reranker)
+    workflow = build_workflow(client, provider, llm, reranker, safety)
     state = _initial_state(request)
     started: dict[str, float] = {}
     try:

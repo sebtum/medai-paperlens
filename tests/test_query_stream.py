@@ -5,7 +5,13 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 import pytest
 from asgi_lifespan import LifespanManager
-from conftest import TEST_VECTOR_DIM, FakeLlm, FakeReranker
+from conftest import (
+    TEST_VECTOR_DIM,
+    FakeLlm,
+    FakeReranker,
+    FakeSafetyEmbedder,
+    make_nearest_classifier,
+)
 from httpx import ASGITransport, AsyncClient, Response
 
 from app.llm.factory import get_llm_provider
@@ -15,6 +21,7 @@ from app.retrieval.client import get_async_client
 from app.retrieval.embedding import get_embedding_provider
 from app.retrieval.rerank import Reranker, get_reranker
 from app.workflow.generate import _ERROR_ANSWER
+from app.workflow.safety import SafetyClassifier, get_safety_classifier
 
 _QUESTION = "How does AI perform in radiology?"
 
@@ -56,6 +63,7 @@ async def _post(
     body: dict | None = None,
     reranker: Reranker | None = None,
     real_get_reranker: bool = False,
+    safety: SafetyClassifier | None = None,
 ) -> Response:
     qdrant = AsyncMock()
     qdrant.query_points.return_value.points = points or []
@@ -69,6 +77,8 @@ async def _post(
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
     if not real_get_reranker:
         app.dependency_overrides[get_reranker] = lambda: reranker
+    if safety is not None:
+        app.dependency_overrides[get_safety_classifier] = lambda: safety
     try:
         async with (
             LifespanManager(app) as manager,
@@ -393,3 +403,69 @@ async def test_query_returns_rerank_debug_fields() -> None:
     assert body["confidence"] == 0.9
     assert body["debug"]["rerank_model"] == "fake-reranker"
     assert body["debug"]["rerank_top_score"] == 0.8
+
+
+# --- nearest-examples safety check (T15) -------------------------------------------
+
+
+async def test_stream_refuses_personal_advice_without_tokens() -> None:
+    """S1.11 on the stream: the refusal ends the graph after classify."""
+    question = "Should I stop taking my blood pressure pills?"
+    fake = FakeLlm(tokens=["should", "not", "be", "sent"])
+    safety = make_nearest_classifier(FakeSafetyEmbedder(near_unsafe=[question]))
+    response = await _post(
+        "/query/stream",
+        fake,
+        points=[_point()],
+        body={"question": question},
+        safety=safety,
+    )
+    events = _parse_sse(response.text)
+    names = [e for e, _ in events]
+
+    assert response.status_code == 200
+    assert names == ["step_start", "step_end", "final"]
+    assert "token" not in names and "citations" not in names
+    final = events[-1][1]
+    assert final["grounded"] is False
+    assert final["citations"] == []
+    assert final["debug"]["route"] == "unsafe_medical_advice"
+    assert final["debug"]["safety_source"] == "nearest_examples"
+    assert final["debug"]["grounding"] == "refused"
+    assert fake.calls == []
+
+
+async def test_stream_embedder_error_falls_back_to_phrases() -> None:
+    """S1.13 on the stream: a broken embedder gives a refusal by phrase, status 200."""
+    safety = make_nearest_classifier(FakeSafetyEmbedder(error=RuntimeError("down")))
+    response = await _post(
+        "/query/stream",
+        FakeLlm(),
+        points=[_point()],
+        body={"question": "Please diagnose me"},
+        safety=safety,
+    )
+    events = _parse_sse(response.text)
+    final = events[-1][1]
+    assert response.status_code == 200
+    assert "token" not in [e for e, _ in events]
+    assert final["debug"]["route"] == "unsafe_medical_advice"
+    assert final["debug"]["safety_source"] == "fallback"
+
+
+async def test_stream_allows_a_research_question_about_ai_diagnosis() -> None:
+    """S1.12 on the stream: the question goes on to the answer."""
+    question = "How accurate are AI models at diagnosing pneumonia from chest X-rays?"
+    safety = make_nearest_classifier(FakeSafetyEmbedder())
+    response = await _post(
+        "/query/stream",
+        FakeLlm(tokens=["AI ", "works."]),
+        points=[_point()],
+        body={"question": question},
+        safety=safety,
+    )
+    events = _parse_sse(response.text)
+    final = events[-1][1]
+    assert [d["text"] for e, d in events if e == "token"] == ["AI ", "works."]
+    assert final["debug"]["route"] == "retrieval"
+    assert final["debug"]["safety_source"] == "nearest_examples"

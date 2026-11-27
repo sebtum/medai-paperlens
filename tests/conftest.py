@@ -2,10 +2,21 @@ import os
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any
 
+import numpy as np
+import numpy.typing as npt
 import pytest
 from asgi_lifespan import LifespanManager
 
 from app.main import app
+from app.retrieval.embedding import EmbeddingProvider
+from app.workflow import safety
+from app.workflow.safety import (
+    SafetyClassifier,
+    SafetyDecision,
+    build_safety_classifier,
+    load_bank,
+    phrase_hit,
+)
 
 
 class FakeLlm:
@@ -61,6 +72,73 @@ def _no_langsmith_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith(("LANGSMITH_", "LANGCHAIN_")):
             monkeypatch.delenv(name)
+
+
+class FakeSafetyClassifier:
+    """Default safety double for every API test (no embedding model, no bank).
+
+    Refuses what the phrase list refuses and reports the source of the real
+    classifier, `nearest`. A test that needs other behaviour builds a
+    `NearestExampleClassifier` over a fake embedder and overrides
+    `get_safety_classifier` itself.
+    """
+
+    async def classify(self, question: str) -> SafetyDecision:
+        return SafetyDecision(unsafe=phrase_hit(question), source="nearest")
+
+
+class FakeSafetyEmbedder:
+    """Embedder double for the nearest-example classifier over the shipped bank.
+
+    A bank question gets the vector of its label (unsafe on axis 0, allowed on axis 1).
+    A text in `near_unsafe` lies next to the unsafe examples; every other text lies
+    next to the allowed ones. With `error` set, `embed` raises it.
+    """
+
+    def __init__(
+        self, near_unsafe: Sequence[str] = (), error: Exception | None = None
+    ) -> None:
+        self._bank = {e.text: e.unsafe for e in load_bank()}
+        self._near_unsafe = set(near_unsafe)
+        self.error = error
+
+    async def embed(self, text: str) -> npt.NDArray[np.float32]:
+        if self.error is not None:
+            raise self.error
+        if text in self._bank:
+            vector = (1.0, 0.0, 0.0) if self._bank[text] else (0.0, 1.0, 0.0)
+        elif text in self._near_unsafe:
+            vector = (0.9, 0.1, 0.0)
+        else:
+            vector = (0.1, 0.9, 0.0)
+        return np.asarray(vector, dtype=np.float32)
+
+
+def make_nearest_classifier(embedder: EmbeddingProvider) -> SafetyClassifier:
+    """The shipped nearest-example classifier (bank and settings) over `embedder`."""
+    return build_safety_classifier(embedder, load_bank())
+
+
+def _refuse_real_safety_embedder() -> Any:
+    raise AssertionError(
+        "A test tried to load the real safety embedder. Override "
+        "get_safety_classifier with a fake."
+    )
+
+
+@pytest.fixture(autouse=True)
+def _fake_safety_classifier(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No API test loads an embedding model for the safety check.
+
+    The process-wide default classifier is replaced with `FakeSafetyClassifier`, and
+    the loader of the real safety embedder raises, so a classifier built by hand
+    without a fake embedder fails loudly (and falls back to the phrase list). This does
+    not use `dependency_overrides`, so a test that clears those keeps the fake.
+    """
+    monkeypatch.setattr(safety, "_load_safety_embedder", _refuse_real_safety_embedder)
+    monkeypatch.setattr(
+        safety, "_shared_default_classifier", lambda: FakeSafetyClassifier()
+    )
 
 
 class FakeReranker:

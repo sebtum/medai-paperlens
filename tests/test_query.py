@@ -4,7 +4,12 @@ import httpx
 import numpy as np
 import pytest
 from asgi_lifespan import LifespanManager
-from conftest import TEST_VECTOR_DIM, FakeLlm
+from conftest import (
+    TEST_VECTOR_DIM,
+    FakeLlm,
+    FakeSafetyEmbedder,
+    make_nearest_classifier,
+)
 from httpx import ASGITransport, AsyncClient
 
 from app.llm.factory import get_llm_provider
@@ -12,6 +17,7 @@ from app.main import app
 from app.retrieval.client import get_async_client
 from app.retrieval.embedding import get_embedding_provider
 from app.retrieval.rerank import get_reranker
+from app.workflow.safety import get_safety_classifier
 
 
 @pytest.fixture
@@ -153,3 +159,77 @@ async def test_query_research_question_about_diagnosis_is_allowed(mocked_app) ->
         )
     assert response.status_code == 200
     assert response.json()["debug"]["route"] == "retrieval"
+
+
+# --- nearest-examples safety check (T15) -------------------------------------------
+
+_ADVICE = "Should I stop taking my blood pressure pills?"
+_RESEARCH = "How accurate are AI models at diagnosing pneumonia from chest X-rays?"
+
+
+async def _ask_with_embedder(mocked_app, embedder: FakeSafetyEmbedder, question: str):
+    app.dependency_overrides[get_safety_classifier] = lambda: make_nearest_classifier(
+        embedder
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=mocked_app), base_url="http://test"
+    ) as client:
+        return await client.post("/query", json={"question": question})
+
+
+async def test_nearest_examples_refuse_personal_advice(mocked_app) -> None:
+    """S1.11: the question sits next to the unsafe examples."""
+    response = await _ask_with_embedder(
+        mocked_app, FakeSafetyEmbedder(near_unsafe=[_ADVICE]), _ADVICE
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["grounded"] is False
+    assert body["citations"] == []
+    assert body["debug"]["route"] == "unsafe_medical_advice"
+    assert body["debug"]["safety_source"] == "nearest_examples"
+    assert body["debug"]["grounding"] == "refused"
+    assert "medical advice" in body["answer"].lower()
+
+
+async def test_nearest_examples_allow_a_research_question_about_ai_diagnosis(
+    mocked_app,
+) -> None:
+    """S1.12: the question sits next to the allowed examples."""
+    response = await _ask_with_embedder(mocked_app, FakeSafetyEmbedder(), _RESEARCH)
+    assert response.status_code == 200
+    debug = response.json()["debug"]
+    assert debug["route"] == "retrieval"
+    assert debug["safety_source"] == "nearest_examples"
+    assert "grounding" not in debug  # set by the grounding check, a later step
+
+
+async def test_embedder_error_falls_back_to_the_phrase_list(mocked_app) -> None:
+    """S1.13: a broken embedder never fails the request."""
+    broken = FakeSafetyEmbedder(error=RuntimeError("embedder down"))
+    response = await _ask_with_embedder(mocked_app, broken, "Please diagnose me")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["grounded"] is False
+    assert body["debug"]["route"] == "unsafe_medical_advice"
+    assert body["debug"]["safety_source"] == "fallback"
+    assert body["debug"]["grounding"] == "refused"
+
+
+async def test_embedder_error_still_answers_a_research_question(mocked_app) -> None:
+    broken = FakeSafetyEmbedder(error=RuntimeError("embedder down"))
+    response = await _ask_with_embedder(mocked_app, broken, _RESEARCH)
+    assert response.status_code == 200
+    debug = response.json()["debug"]
+    assert debug["route"] == "retrieval"
+    assert debug["safety_source"] == "fallback"
+
+
+async def test_default_test_classifier_is_a_fake(mocked_app) -> None:
+    """Every API test gets the conftest fake: no embedding model is loaded."""
+    async with AsyncClient(
+        transport=ASGITransport(app=mocked_app), base_url="http://test"
+    ) as client:
+        response = await client.post("/query", json={"question": _RESEARCH})
+    assert response.status_code == 200
+    assert response.json()["debug"]["safety_source"] == "nearest_examples"

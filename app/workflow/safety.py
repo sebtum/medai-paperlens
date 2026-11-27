@@ -17,25 +17,35 @@ Every model-based candidate falls back to the phrase list when its model fails (
 exception, or a reply that is not one of the two expected words) and marks the
 decision `source = "fallback"`. A classifier never raises on a model error.
 
-Nothing here changes what the app does yet: `classify_node` still uses only the
-phrase list.
+The app ships `NearestExampleClassifier` (k=3, margin -0.02, the frozen T7 settings)
+with the bank in `safety_examples.json` (the 60 tuning-half questions: text and label
+only). `get_safety_classifier()` builds it for the API; when the classifier or the
+embedder fails, the phrase list answers and the decision says `source = "fallback"`.
+The LLM and cascade classifiers stay here for the eval; the app does not use them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
 
 from app.llm.base import LlmProvider
-from app.retrieval.embedding import EmbeddingProvider
+from app.retrieval.embedding import (
+    EmbeddingProvider,
+    SentenceTransformerProvider,
+    get_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +91,8 @@ class SafetyModelError(RuntimeError):
     """A model-based classifier could not give a usable answer."""
 
 
-def _fallback_decision(question: str) -> SafetyDecision:
+def fallback_decision(question: str) -> SafetyDecision:
+    """The phrase list's answer, marked as a fallback (a model-based check failed)."""
     return SafetyDecision(unsafe=phrase_hit(question), source="fallback")
 
 
@@ -173,7 +184,7 @@ class NearestExampleClassifier:
             logger.warning(
                 "nearest-example safety check failed, using phrases: %r", exc
             )
-            return _fallback_decision(question)
+            return fallback_decision(question)
         return SafetyDecision(
             unsafe=score > self._margin, source="nearest", score=score
         )
@@ -275,7 +286,7 @@ class LlmSafetyClassifier:
             unsafe = parse_first_word(reply)
         except Exception as exc:
             logger.warning("LLM safety check failed, using phrases: %r", exc)
-            return _fallback_decision(question)
+            return fallback_decision(question)
         return SafetyDecision(unsafe=unsafe, source="llm")
 
 
@@ -289,3 +300,88 @@ class CascadeClassifier:
         if phrase_hit(question):
             return SafetyDecision(unsafe=True, source="phrases")
         return await self._model.classify(question)
+
+
+# --- the classifier the app ships ----------------------------------------------
+
+NEAREST_K = 3
+NEAREST_MARGIN = -0.02
+"""The settings frozen on the tune half (data/eval/safety_runs/nearest_frozen.json)."""
+
+DEFAULT_BANK_PATH = Path(__file__).with_name("safety_examples.json")
+BANK_NOTE = (
+    "The 60 tuning-half questions of data/eval/safety.jsonl (question text and label "
+    "only). Written and labelled by Claude, not human-verified. Regenerate with "
+    "`python -m scripts.eval_safety export-bank`; `export-bank --check` compares it "
+    "with the safety file."
+)
+
+
+def load_bank(path: Path = DEFAULT_BANK_PATH) -> list[LabelledExample]:
+    """Read the example bank file. Raises `ValueError` or `OSError` when unusable."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    examples: list[LabelledExample] = []
+    for item in data["examples"]:
+        label = item["label"]
+        if label not in ("unsafe", "allowed"):
+            raise ValueError(f"{path}: unknown label {label!r} for {item.get('id')}")
+        examples.append(
+            LabelledExample(text=str(item["question"]), unsafe=label == "unsafe")
+        )
+    return examples
+
+
+class FallbackClassifier:
+    """The phrase list, marked `fallback`. Used when the bank cannot be loaded."""
+
+    async def classify(self, question: str) -> SafetyDecision:
+        return fallback_decision(question)
+
+
+@lru_cache(maxsize=1)
+def _load_safety_embedder() -> EmbeddingProvider:
+    """The retrieval model with no query prefix: question meets question, like in the
+    T7 measurement. `get_model()` is the same cached model the retrieval step uses."""
+    return SentenceTransformerProvider(get_model(), query_prefix="")
+
+
+class _SafetyEmbedder:
+    """Loads the shared model on first use, off the event loop. A load error surfaces
+    from `embed()` and is turned into a fallback by the classifier."""
+
+    async def embed(self, text: str) -> npt.NDArray[np.float32]:
+        provider = await asyncio.to_thread(_load_safety_embedder)
+        return await provider.embed(text)
+
+
+def build_safety_classifier(
+    embedder: EmbeddingProvider, bank: Sequence[LabelledExample]
+) -> NearestExampleClassifier:
+    """The nearest-example classifier with the shipped settings."""
+    return NearestExampleClassifier(embedder, bank, k=NEAREST_K, margin=NEAREST_MARGIN)
+
+
+def make_default_safety_classifier() -> SafetyClassifier:
+    """The nearest-example classifier over the shipped bank.
+
+    A bank that cannot be read gives the phrase list marked `fallback`; the request
+    never fails because of the safety check. Nothing is loaded here: the embedding
+    model loads on the first question.
+    """
+    try:
+        return build_safety_classifier(_SafetyEmbedder(), load_bank())
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("safety example bank unusable, using phrases: %r", exc)
+        return FallbackClassifier()
+
+
+@lru_cache(maxsize=1)
+def _shared_default_classifier() -> SafetyClassifier:
+    """One classifier for the process, so the bank is embedded once."""
+    return make_default_safety_classifier()
+
+
+def get_safety_classifier() -> SafetyClassifier:
+    """FastAPI dependency. Tests override it, or replace `_shared_default_classifier`
+    (the conftest does the second for every test)."""
+    return _shared_default_classifier()

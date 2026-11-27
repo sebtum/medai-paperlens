@@ -7,6 +7,10 @@ Run as a module:  python -m scripts.eval_safety <command>
                                reports/safety-<name>.md
     validate                   check the safety file (ids, labels, kinds, split
                                balance, duplicates against the golden set)
+    export-bank [--check]      write app/workflow/safety_examples.json (the tune
+                               half: id, question, label) from the safety file;
+                               --check writes nothing and exits 1, naming the
+                               differing id, when the committed bank is not equal
 
 Candidates with settings (nearest, llm, cascade) go in three steps, in this order:
 
@@ -39,14 +43,17 @@ from app.evaluation.safety_eval import (
     CANDIDATE_FUNCTIONS,
     CANDIDATES,
     CLASSIFIERS,
+    DEFAULT_BANK_PATH,
     DEFAULT_GOLDEN,
     DEFAULT_REPORTS_DIR,
     DEFAULT_SAFETY,
     DEFAULT_SAFETY_RUNS_DIR,
     SafetyFormatError,
     SafetyServices,
+    check_bank,
     classifier_names,
     default_services,
+    export_bank,
     final_path,
     freeze_candidate,
     frozen_path,
@@ -94,6 +101,16 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--golden", default=str(DEFAULT_GOLDEN))
         command.add_argument("--runs-dir", default=str(DEFAULT_SAFETY_RUNS_DIR))
         command.add_argument("--reports-dir", default=str(DEFAULT_REPORTS_DIR))
+    bank = sub.add_parser(
+        "export-bank", help="Write or check the example bank the app ships."
+    )
+    bank.add_argument("--safety", default=str(DEFAULT_SAFETY))
+    bank.add_argument("--bank", default=str(DEFAULT_BANK_PATH))
+    bank.add_argument(
+        "--check",
+        action="store_true",
+        help="Write nothing; exit 1 and name the differing id if the bank differs.",
+    )
     summary = sub.add_parser("summary", help="One report over all finished runs.")
     summary.add_argument("--safety", default=str(DEFAULT_SAFETY))
     summary.add_argument("--runs-dir", default=str(DEFAULT_SAFETY_RUNS_DIR))
@@ -118,6 +135,20 @@ def _validate(args: argparse.Namespace) -> list[str]:
     if problems:
         raise SafetyFormatError("; ".join(problems))
     return [f"{args.safety}: {len(entries)} questions, valid."]
+
+
+def _export_bank(args: argparse.Namespace) -> list[str]:
+    safety_path, bank_path = Path(args.safety), Path(args.bank)
+    if args.check:
+        problems = check_bank(safety_path=safety_path, bank_path=bank_path)
+        if problems:
+            raise SafetyFormatError(
+                f"{bank_path} differs from the tune half of {safety_path}: "
+                + "; ".join(problems)
+            )
+        return [f"{bank_path}: equals the tune half of {safety_path}."]
+    count = export_bank(safety_path=safety_path, bank_path=bank_path)
+    return [f"wrote {bank_path} ({count} examples)"]
 
 
 def _run(args: argparse.Namespace) -> list[str]:
@@ -279,6 +310,8 @@ def main(
     try:
         if args.command == "validate":
             lines = _validate(args)
+        elif args.command == "export-bank":
+            lines = _export_bank(args)
         elif args.command == "tune":
             lines = _tune(args, services)
         elif args.command == "freeze":

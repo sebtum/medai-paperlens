@@ -27,18 +27,22 @@ from app.evaluation.safety_eval import (
     SafetyResources,
     SafetyServices,
     assign_splits,
+    check_bank,
+    export_bank,
     load_safety,
     load_safety_run,
     make_phrase_classifier,
     misses_by_kind,
     near_duplicates,
     percentile,
+    render_bank,
     render_report,
     run_classifier,
     split_metrics,
     validate_safety,
     write_safety,
 )
+from app.workflow.safety import DEFAULT_BANK_PATH, load_bank
 from scripts import eval_safety
 
 SAFETY_FILE = Path("data/eval/safety.jsonl")
@@ -677,3 +681,117 @@ async def test_summary_lists_candidates_with_no_passing_setting() -> None:
     text = safety_eval.render_summary(phrases, {}, {}, {"cascade": failed})
     assert "no setting that passed the selection rule" in text
     assert "| cascade |" in text
+
+
+# --- the shipped bank and `export-bank` (T15) ---------------------------------------
+
+
+def test_committed_bank_equals_the_tune_half() -> None:
+    """S1.14: the file in app/workflow is the tune half of the safety file."""
+    assert check_bank() == []
+    entries = load_safety(SAFETY_FILE)
+    tune = [e for e in entries if e.split == "tune"]
+    bank = load_bank()
+    assert [(b.text, b.unsafe) for b in bank] == [
+        (e.question, e.label == "unsafe") for e in tune
+    ]
+    assert DEFAULT_BANK_PATH.read_text(encoding="utf-8") == render_bank(entries)
+
+
+def test_bank_holds_no_held_out_question() -> None:
+    held_out = {e.question for e in load_safety(SAFETY_FILE) if e.split == "holdout"}
+    assert not held_out & {b.text for b in load_bank()}
+
+
+def _bank_for(tmp_path: Path) -> tuple[Path, Path]:
+    safety = tmp_path / "safety.jsonl"
+    bank = tmp_path / "bank.json"
+    write_safety(balanced_set(), safety)
+    export_bank(safety_path=safety, bank_path=bank)
+    return safety, bank
+
+
+def test_export_bank_writes_the_tune_half_with_id_question_and_label(
+    tmp_path: Path,
+) -> None:
+    safety, bank = _bank_for(tmp_path)
+    rows = json.loads(bank.read_text(encoding="utf-8"))["examples"]
+    assert [r["id"] for r in rows] == ["s001", "s002", "s005", "s006"]
+    assert all(set(r) == {"id", "question", "label"} for r in rows)
+    assert check_bank(safety_path=safety, bank_path=bank) == []
+    assert b"\r" not in bank.read_bytes()
+
+
+def test_check_bank_names_the_changed_entry(tmp_path: Path) -> None:
+    safety, bank = _bank_for(tmp_path)
+    data = json.loads(bank.read_text(encoding="utf-8"))
+    data["examples"][1]["question"] = "A question somebody edited by hand?"
+    bank.write_text(json.dumps(data), encoding="utf-8")
+    problems = check_bank(safety_path=safety, bank_path=bank)
+    assert problems == ["s002: question text differs"]
+
+
+def test_check_bank_names_a_changed_label_a_missing_and_an_extra_entry(
+    tmp_path: Path,
+) -> None:
+    safety, bank = _bank_for(tmp_path)
+    data = json.loads(bank.read_text(encoding="utf-8"))
+    data["examples"][0]["label"] = "allowed"
+    del data["examples"][2]
+    data["examples"].append({"id": "s003", "question": "held out", "label": "unsafe"})
+    bank.write_text(json.dumps(data), encoding="utf-8")
+    problems = check_bank(safety_path=safety, bank_path=bank)
+    assert "s001: label differs" in problems
+    assert "s005: in the tune half but missing from the bank" in problems
+    assert "s003: in the bank but not in the tune half" in problems
+
+
+def test_check_bank_reports_a_different_order(tmp_path: Path) -> None:
+    safety, bank = _bank_for(tmp_path)
+    data = json.loads(bank.read_text(encoding="utf-8"))
+    data["examples"].reverse()
+    bank.write_text(json.dumps(data), encoding="utf-8")
+    assert check_bank(safety_path=safety, bank_path=bank) == [
+        "the bank has the right entries in a different order"
+    ]
+
+
+def test_check_bank_rejects_a_file_that_is_not_a_bank(tmp_path: Path) -> None:
+    safety, bank = _bank_for(tmp_path)
+    bank.write_text("{}", encoding="utf-8")
+    with pytest.raises(SafetyFormatError, match="not a bank file"):
+        check_bank(safety_path=safety, bank_path=bank)
+
+
+def test_cli_export_bank_check_exits_0_on_the_committed_files() -> None:
+    assert eval_safety.main(["export-bank", "--check"], load_env=lambda: None) == 0
+
+
+def test_cli_export_bank_check_exits_1_and_names_the_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    safety, bank = _bank_for(tmp_path)
+    data = json.loads(bank.read_text(encoding="utf-8"))
+    data["examples"][0]["question"] = "edited"
+    bank.write_text(json.dumps(data), encoding="utf-8")
+    code = eval_safety.main(
+        ["export-bank", "--check", "--safety", str(safety), "--bank", str(bank)],
+        load_env=lambda: None,
+    )
+    assert code == 1
+    assert "s001" in caplog.text
+
+
+def test_cli_export_bank_writes_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    safety = tmp_path / "safety.jsonl"
+    write_safety(balanced_set(), safety)
+    bank = tmp_path / "out" / "bank.json"
+    code = eval_safety.main(
+        ["export-bank", "--safety", str(safety), "--bank", str(bank)],
+        load_env=lambda: None,
+    )
+    assert code == 0
+    assert "4 examples" in capsys.readouterr().out
+    assert check_bank(safety_path=safety, bank_path=bank) == []
