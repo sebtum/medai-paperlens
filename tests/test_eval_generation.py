@@ -15,6 +15,9 @@ import pytest
 
 from app.evaluation.compare import QuestionRun, RunMeta, RunRecord, save_run
 from app.evaluation.generation import (
+    OCC_PROMPT_NAME,
+    OCC_PROMPT_SHA256,
+    PROMPT_CHOICES,
     PROMPT_V1,
     PROMPT_V1_SHA256,
     PROMPT_V2,
@@ -28,18 +31,27 @@ from app.evaluation.generation import (
     _default_generator,
     generate_command,
     load_gen_run,
+    occ_spec,
     ollama_think_for,
     parse_generator,
     prompt_sha256,
+    save_gen_run,
+    summary_lines,
 )
 from app.evaluation.golden import QuestionType, golden_sha256
 from app.evaluation.metrics import RankedHit
-from app.evaluation.runner import RunError
+from app.evaluation.runner import REPO_ROOT, RunError
 from app.evaluation.target import fetch_chunk_payloads
 from app.llm.ollama import OllamaClient
 from app.models.query import Citation
 from app.retrieval.ingestion import point_id
 from app.workflow.generate import _PROMPT, build_generation_prompt
+from app.workflow.occ_format import (
+    OCC_NUM_PREDICT,
+    OCC_REFERENCE_RULE_VERSION,
+    OCC_TRUNCATED_ANSWER,
+    OCC_WARMUP_PROMPT,
+)
 from scripts import eval_generation as cli
 
 COLLECTION = "papers"
@@ -679,4 +691,326 @@ def test_cli_returns_1_on_a_run_error(tmp_path: Path) -> None:
         load_env=lambda: None,
     )
     assert code == 1
+    assert not setup.run_file.exists()
+
+
+# ---------------------------------------------------------------------------
+# OCC runs (--prompt occ, --dump-reasoning)
+# ---------------------------------------------------------------------------
+
+OCC_GENERATOR = "ollama:hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M"
+REASONING_SENTINEL = "INVENTED-REASONING-SENTINEL"
+OCC_QUOTE = '"an invented quote that is long enough"'
+OCC_ANALYSIS = (
+    f"The question asks for a value. {REASONING_SENTINEL}\n\n"
+    f"- 1: states: {OCC_QUOTE}\n- 2, 3: do not mention it\n\n"
+    "Draft: source 1 has the value.\n\n"
+)
+OCC_ANSWERABLE = OCC_ANALYSIS + "ANSWERABLE\n\nThe beam size is 5."
+OCC_UNANSWERABLE = OCC_ANALYSIS + "UNANSWERABLE\n\nIgnored."
+OCC_CUT_OFF = OCC_ANALYSIS + "The model keeps going and"
+
+
+class OccFakeGenerator(FakeGenerator):
+    """Returns raw OCC output; the not-covered question gets UNANSWERABLE."""
+
+    def __init__(self, *, raw: str = OCC_ANSWERABLE, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.raw = raw
+
+    async def stream(
+        self, prompt: str | Sequence[Mapping[str, str]], **kwargs: Any
+    ) -> AsyncIterator[str]:
+        assert isinstance(prompt, str)
+        self.calls.append((prompt, kwargs))
+        if prompt == OCC_WARMUP_PROMPT:
+            if self.fail_warm_up:
+                raise ConnectionError("not loaded")
+            yield "ready"
+            return
+        if self.fail_on and self.fail_on in prompt:
+            raise ConnectionError("model went away")
+        raw = OCC_UNANSWERABLE if "capital of France" in prompt else self.raw
+        for index in range(0, len(raw), 9):
+            yield raw[index : index + 9]
+
+
+def occ_setup(tmp_path: Path, **kwargs: Any) -> Setup:
+    setup = Setup(tmp_path)
+    setup.generator = OccFakeGenerator(**kwargs)
+    return setup
+
+
+def cli_args(setup: Setup, *extra: str) -> list[str]:
+    return [
+        "generate",
+        "--name",
+        "test_run",
+        "--generator",
+        OCC_GENERATOR,
+        "--prompt",
+        "occ",
+        "--retrieval-run",
+        RETRIEVAL_RUN,
+        "--questions",
+        "q001,q003",
+        "--golden",
+        str(setup.golden),
+        "--runs-dir",
+        str(setup.runs_dir),
+        "--out-dir",
+        str(setup.out_dir),
+        *extra,
+    ]
+
+
+def test_the_occ_prompt_is_a_choice_but_not_in_the_registry() -> None:
+    assert set(PROMPTS) == {"v1", "v2"}
+    assert OCC_PROMPT_NAME == "occ"
+    assert "occ" in PROMPT_CHOICES
+    assert PROMPT_CHOICES == ("v1", "v2", "occ")
+
+
+def test_the_occ_prompt_hash_is_pinned() -> None:
+    assert OCC_PROMPT_SHA256 == (
+        "4239f2301aeef93d3ad6c7d760714d0a37535deabf1e10f02134ea5ece8594e8"
+    )
+
+
+def test_occ_spec_sends_the_cap_and_no_think_field() -> None:
+    plain = parse_generator("ollama:qwen3:0.6b")
+    assert plain.think is False
+    spec = occ_spec(plain)
+    assert spec.think is None
+    assert spec.options == {"seed": 0, "num_predict": OCC_NUM_PREDICT}
+    client = _default_generator(
+        occ_spec(parse_generator("ollama:hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M"))
+    )
+    assert isinstance(client, OllamaClient)
+    _, payload = client._build_request("hi", stream=True, options=spec.options)
+    assert "think" not in payload
+    assert payload["options"]["num_predict"] == 1536
+
+
+def test_occ_spec_needs_an_ollama_generator() -> None:
+    with pytest.raises(RunError, match="needs an ollama generator"):
+        occ_spec(parse_generator("gemini:gemini-3.5-flash-lite"))
+
+
+async def test_an_occ_run_records_meta_status_and_references(tmp_path: Path) -> None:
+    setup = occ_setup(tmp_path)
+    lines = await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ"), setup.services
+    )
+    run = load_gen_run(setup.run_file)
+
+    meta = run.meta
+    assert meta["prompt"] == {"name": "occ", "sha256": OCC_PROMPT_SHA256}
+    assert meta["answer_format"] == "occ"
+    assert meta["reference_rule_version"] == OCC_REFERENCE_RULE_VERSION
+    assert meta["generator"]["num_predict"] == 1536
+    assert meta["generator"]["options"] == {"seed": 0, "num_predict": 1536}
+    assert "think" not in meta["generator"]
+    assert meta["generator"]["model"] == "hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M"
+
+    answered, off_corpus = run.questions[0], run.questions[2]
+    assert answered.occ_status == "answerable"
+    assert answered.references == (1,)
+    assert answered.answer == "The beam size is 5. [1]"
+    assert answered.citation_check["status"] == "ok"
+    assert off_corpus.occ_status == "unanswerable"
+    assert off_corpus.references == ()
+    assert off_corpus.answer == "The provided papers do not cover this question."
+    assert off_corpus.citation_check["status"] == "not_covered"
+    assert any(line.startswith("occ status: answerable 2") for line in lines)
+
+
+async def test_an_occ_run_file_has_no_reasoning_and_no_chunk_text(
+    tmp_path: Path,
+) -> None:
+    setup = occ_setup(tmp_path)
+    await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ"), setup.services
+    )
+    raw = setup.run_file.read_text(encoding="utf-8")
+    assert REASONING_SENTINEL not in raw
+    assert "invented quote" not in raw
+    assert "<|source_start|>" not in raw
+    assert "ANSWERABLE" not in raw
+    assert "Draft:" not in raw
+    for text in CHUNK_TEXT.values():
+        assert text not in raw
+    assert "Title of alpha" not in raw
+
+
+async def test_an_occ_run_sends_the_occ_layout_and_the_cap_on_every_call(
+    tmp_path: Path,
+) -> None:
+    setup = occ_setup(tmp_path)
+    await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ"), setup.services
+    )
+    prompts = [p for p, _ in setup.generator.calls]
+    assert prompts[0] == OCC_WARMUP_PROMPT  # the warm-up uses the OCC layout too
+    assert prompts.count(OCC_WARMUP_PROMPT) == 1
+    for prompt in prompts[1:]:
+        assert prompt.startswith("<|query_start|>")
+        assert "<|source_id|>1 Title of alpha — Section 0 (p. 2)" in prompt
+    for _, kwargs in setup.generator.calls:
+        assert kwargs == {"seed": 0, "num_predict": 1536}
+    assert setup.specs[0].think is None
+
+
+async def test_an_occ_run_with_a_qwen_generator_still_sends_no_think(
+    tmp_path: Path,
+) -> None:
+    setup = occ_setup(tmp_path)
+    await generate_command(setup.options(prompt="occ"), setup.services)
+    assert setup.specs[0].think is None
+    assert "think" not in load_gen_run(setup.run_file).meta["generator"]
+
+
+async def test_an_output_without_a_status_word_is_recorded_not_failed(
+    tmp_path: Path,
+) -> None:
+    setup = occ_setup(tmp_path, raw=OCC_CUT_OFF)
+    await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ", questions=("q001",)),
+        setup.services,
+    )
+    (record,) = load_gen_run(setup.run_file).questions
+    assert record.occ_status == "truncated"
+    assert record.answer == OCC_TRUNCATED_ANSWER
+    assert record.references == ()
+
+
+async def test_an_empty_occ_output_still_fails_the_run(tmp_path: Path) -> None:
+    setup = occ_setup(tmp_path, raw="   ")
+    with pytest.raises(RunError, match="q001: the generator returned an empty answer"):
+        await generate_command(
+            setup.options(generator=OCC_GENERATOR, prompt="occ"), setup.services
+        )
+    assert not setup.run_file.exists()
+
+
+async def test_a_plain_run_has_no_occ_fields(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    await generate_command(setup.options(), setup.services)
+    stored = json.loads(setup.run_file.read_text(encoding="utf-8"))
+    assert "answer_format" not in stored["meta"]
+    assert "reference_rule_version" not in stored["meta"]
+    assert "think" in stored["meta"]["generator"]
+    for question in stored["questions"]:
+        assert "occ_status" not in question
+        assert "references" not in question
+    run = load_gen_run(setup.run_file)
+    assert all(q.occ_status is None and q.references is None for q in run.questions)
+
+
+async def test_occ_fields_survive_a_save_and_load(tmp_path: Path) -> None:
+    setup = occ_setup(tmp_path)
+    await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ"), setup.services
+    )
+    loaded = load_gen_run(setup.run_file)
+    copy = tmp_path / "copy.json"
+    save_gen_run(loaded, copy)
+    assert copy.read_text(encoding="utf-8") == setup.run_file.read_text(
+        encoding="utf-8"
+    )
+    assert summary_lines(loaded, copy)[2].startswith("occ status:")
+
+
+# --- --dump-reasoning ---------------------------------------------------------
+
+
+async def test_dump_reasoning_writes_the_reasoning_outside_the_run_file(
+    tmp_path: Path,
+) -> None:
+    setup = occ_setup(tmp_path)
+    folder = tmp_path / "dump"
+    lines = await generate_command(
+        setup.options(generator=OCC_GENERATOR, prompt="occ", dump_reasoning=folder),
+        setup.services,
+    )
+    rows = [
+        json.loads(line)
+        for line in (folder / "test_run_reasoning.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [row["id"] for row in rows] == ["q001", "q002", "q003"]
+    assert rows[0]["status"] == "answerable"
+    assert rows[0]["references"] == [1]
+    assert REASONING_SENTINEL in rows[0]["reasoning"]
+    assert "ANSWERABLE" not in rows[0]["reasoning"]
+    assert any("reasoning written to" in line for line in lines)
+    assert REASONING_SENTINEL not in setup.run_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("folder", ["inside", "root", "relative"])
+def test_dump_reasoning_inside_the_repo_is_refused_with_exit_1(
+    tmp_path: Path,
+    folder: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = occ_setup(tmp_path)
+    target = {
+        "inside": str(REPO_ROOT / "data" / "tmp_reasoning_dump_test"),
+        "root": str(REPO_ROOT),
+        "relative": "data/tmp",
+    }[folder]
+    monkeypatch.chdir(REPO_ROOT)
+    with caplog.at_level("ERROR"):
+        code = cli.main(
+            cli_args(setup, "--dump-reasoning", target),
+            services=setup.services,
+            load_env=lambda: None,
+        )
+    assert code == 1
+    assert "outside the repository" in caplog.text
+    assert not setup.run_file.exists()
+    assert not setup.out_dir.exists() or not list(setup.out_dir.iterdir())
+    assert setup.generator.calls == []  # refused before any model call
+    assert not (REPO_ROOT / "data" / "tmp_reasoning_dump_test").exists()
+    assert not (REPO_ROOT / "data" / "tmp").exists()
+
+
+def test_dump_reasoning_outside_the_repo_works_through_the_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup = occ_setup(tmp_path)
+    folder = tmp_path / "outside"
+    code = cli.main(
+        cli_args(setup, "--dump-reasoning", str(folder)),
+        services=setup.services,
+        load_env=lambda: None,
+    )
+    assert code == 0
+    assert (folder / "test_run_reasoning.jsonl").exists()
+    out = capsys.readouterr().out
+    assert "reasoning written to" in out
+    assert REASONING_SENTINEL not in out
+
+
+async def test_dump_reasoning_needs_the_occ_prompt(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    with pytest.raises(RunError, match="--dump-reasoning needs --prompt occ"):
+        await generate_command(
+            setup.options(dump_reasoning=tmp_path / "dump"), setup.services
+        )
+    assert setup.generator.calls == []
+    assert not (tmp_path / "dump").exists()
+
+
+async def test_a_failed_occ_run_writes_no_reasoning(tmp_path: Path) -> None:
+    setup = occ_setup(tmp_path, fail_on="How is the model trained?")
+    folder = tmp_path / "dump"
+    with pytest.raises(RunError, match="q002: generation failed"):
+        await generate_command(
+            setup.options(generator=OCC_GENERATOR, prompt="occ", dump_reasoning=folder),
+            setup.services,
+        )
+    assert not folder.exists()
     assert not setup.run_file.exists()

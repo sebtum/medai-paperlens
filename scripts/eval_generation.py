@@ -43,7 +43,7 @@ from app.evaluation.generation import (
     DEFAULT_GEN_RUNS_DIR,
     DEFAULT_RETRIEVAL_RUN,
     DEFAULT_TOP_K,
-    PROMPTS,
+    PROMPT_CHOICES,
     GenerateOptions,
     GenerationServices,
     GenRunFormatError,
@@ -95,8 +95,8 @@ def _add_generate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     generate.add_argument(
         "--prompt",
         required=True,
-        choices=sorted(PROMPTS),
-        help="Prompt version from the registry.",
+        choices=PROMPT_CHOICES,
+        help="Prompt version from the registry, or occ (the OCC-RAG layout).",
     )
     generate.add_argument(
         "--retrieval-run",
@@ -133,6 +133,12 @@ def _add_generate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "--out-dir",
         default=str(DEFAULT_GEN_RUNS_DIR),
         help="Directory for the generation run file (default: %(default)s).",
+    )
+    generate.add_argument(
+        "--dump-reasoning",
+        metavar="DIR",
+        help="With --prompt occ: write the model's reasoning to this folder, which "
+        "must be outside the repository (the reasoning quotes paper text).",
     )
     generate.add_argument(
         "--force", action="store_true", help="Overwrite an existing run file."
@@ -401,6 +407,7 @@ def _dispatch(
             out_dir=Path(args.out_dir),
             budget_tokens=args.budget_tokens,
             force=args.force,
+            dump_reasoning=Path(args.dump_reasoning) if args.dump_reasoning else None,
         )
         return asyncio.run(generate_command(options, services))
     if args.command == "judge":

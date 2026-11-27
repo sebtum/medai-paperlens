@@ -31,7 +31,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,7 @@ from app.evaluation.runner import (
     DEFAULT_GOLDEN,
     DEFAULT_RUNS_DIR,
     EVAL_DIR,
+    REPO_ROOT,
     GitRunner,
     RunError,
     git_version,
@@ -57,6 +58,16 @@ from app.workflow.generate import (
     build_generation_prompt,
 )
 from app.workflow.grounding import CitationCheck, check_citations
+from app.workflow.occ_format import (
+    OCC_NUM_PREDICT,
+    OCC_PROMPT_TEMPLATE,
+    OCC_REFERENCE_RULE_VERSION,
+    OCC_SOURCE_TEMPLATE,
+    OCC_WARMUP_PROMPT,
+    OccAnswer,
+    build_occ_prompt,
+    parse_occ_output,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +123,19 @@ PROMPT_V2_SHA256 = "970b9137bc6b11d11209ea6877a11c4dbe0a2b27315455a2471d9d62d197
 
 PROMPTS: dict[str, str] = {"v1": PROMPT_V1, "v2": PROMPT_V2}
 """Prompt name to template text. Add a version by adding one entry; keep the old."""
+
+
+OCC_PROMPT_NAME = "occ"
+"""The OCC-RAG layout (`app/workflow/occ_format.py`). It is not a template of `PROMPTS`:
+the layout is built by `build_occ_prompt`, and the model writes its own reasoning and
+status word. Its hash covers the two layout templates."""
+
+OCC_PROMPT_SHA256 = hashlib.sha256(
+    (OCC_PROMPT_TEMPLATE + "\n--\n" + OCC_SOURCE_TEMPLATE).encode("utf-8")
+).hexdigest()
+
+PROMPT_CHOICES: tuple[str, ...] = (*sorted(PROMPTS), OCC_PROMPT_NAME)
+"""Every value `--prompt` accepts."""
 
 
 def prompt_sha256(template: str) -> str:
@@ -233,7 +257,10 @@ class AnswerRecord:
 
     `evidence` holds `(paper_id, chunk_index)` in prompt order, after the budget guard:
     the marker `[n]` in the answer points at `evidence[n - 1]`. `first_token_ms` and
-    `total_ms` are milliseconds from the start of the call.
+    `total_ms` are milliseconds from the start of the call. `occ_status` and
+    `references` are set only for an OCC run (`--prompt occ`): the status word the model
+    wrote and the evidence numbers behind the `[n]` markers. Its reasoning is never
+    stored here: it quotes paper text.
     """
 
     id: str
@@ -243,6 +270,8 @@ class AnswerRecord:
     first_token_ms: float
     total_ms: float
     citation_check: dict[str, Any]
+    occ_status: str | None = None
+    references: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -269,7 +298,7 @@ def citation_summary(check: CitationCheck) -> dict[str, Any]:
 
 
 def _answer_to_json(record: AnswerRecord) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "id": record.id,
         "type": record.type.value,
         "evidence": [[paper_id, index] for paper_id, index in record.evidence],
@@ -278,6 +307,10 @@ def _answer_to_json(record: AnswerRecord) -> dict[str, Any]:
         "total_ms": record.total_ms,
         "citation_check": record.citation_check,
     }
+    if record.occ_status is not None:
+        data["occ_status"] = record.occ_status
+        data["references"] = list(record.references or ())
+    return data
 
 
 def gen_run_to_json(run: GenRun) -> str:
@@ -326,6 +359,14 @@ def load_gen_run(path: Path | str) -> GenRun:
                         first_token_ms=float(raw["first_token_ms"]),
                         total_ms=float(raw["total_ms"]),
                         citation_check=dict(raw["citation_check"]),
+                        occ_status=(
+                            str(raw["occ_status"]) if "occ_status" in raw else None
+                        ),
+                        references=(
+                            tuple(int(n) for n in raw["references"])
+                            if "occ_status" in raw
+                            else None
+                        ),
                     )
                 )
             except (KeyError, TypeError, ValueError) as exc:
@@ -355,6 +396,8 @@ class GenerateOptions:
     out_dir: Path = DEFAULT_GEN_RUNS_DIR
     budget_tokens: int = DEFAULT_EVIDENCE_BUDGET_TOKENS
     force: bool = False
+    dump_reasoning: Path | None = None
+    """OCC runs only: a folder outside the repository that receives the reasoning."""
 
 
 def run_path(options: GenerateOptions) -> Path:
@@ -408,32 +451,56 @@ async def _answer(
     return text, round(first_ms, 1), round((finished - started) * 1000.0, 1)
 
 
+def is_occ_prompt(name: str) -> bool:
+    return name == OCC_PROMPT_NAME
+
+
+def occ_spec(spec: GeneratorSpec) -> GeneratorSpec:
+    """The spec for an OCC run: the output cap is sent and `think` is not."""
+    if spec.provider != "ollama":
+        raise RunError(
+            f"the {OCC_PROMPT_NAME!r} prompt needs an ollama generator, got "
+            f"{spec.label!r}"
+        )
+    return replace(
+        spec, think=None, options={**spec.options, "num_predict": OCC_NUM_PREDICT}
+    )
+
+
 def _meta(
     options: GenerateOptions,
     spec: GeneratorSpec,
-    template: str,
     retrieval: RunRecord,
     golden_sha: str,
     git: str,
     question_ids: Sequence[str],
 ) -> dict[str, Any]:
-    return {
+    occ = is_occ_prompt(options.prompt)
+    generator: dict[str, Any] = {
+        "provider": spec.provider,
+        "model": spec.model,
+        "think": spec.think,
+        "num_ctx": spec.num_ctx,
+        "options": dict(spec.options),
+        "seed": spec.options.get("seed"),
+    }
+    if occ:
+        del generator["think"]  # the field is not sent to an OCC model
+        generator["num_predict"] = spec.options["num_predict"]
+    meta: dict[str, Any] = {
         "name": options.name,
         "note": GEN_RUN_NOTE,
         "created_utc": datetime.datetime.now(datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         ),
-        "generator": {
-            "provider": spec.provider,
-            "model": spec.model,
-            "think": spec.think,
-            "num_ctx": spec.num_ctx,
-            "options": dict(spec.options),
-            "seed": spec.options.get("seed"),
-        },
+        "generator": generator,
         "prompt": {
             "name": options.prompt,
-            "sha256": prompt_sha256(resolve_prompt(options.prompt)),
+            "sha256": (
+                OCC_PROMPT_SHA256
+                if occ
+                else prompt_sha256(resolve_prompt(options.prompt))
+            ),
         },
         "retrieval": {
             "run": retrieval.meta.name,
@@ -447,6 +514,43 @@ def _meta(
         "question_count": len(question_ids),
         "subset": bool(options.questions),
     }
+    if occ:
+        meta["answer_format"] = OCC_PROMPT_NAME
+        meta["reference_rule_version"] = OCC_REFERENCE_RULE_VERSION
+    return meta
+
+
+def _require_outside_repo(directory: Path) -> Path:
+    resolved = directory.resolve()
+    if resolved == REPO_ROOT or resolved.is_relative_to(REPO_ROOT):
+        raise RunError(
+            f"--dump-reasoning folder {resolved} is inside the repository; the "
+            "reasoning quotes paper text, so the folder must be outside the "
+            "repository (for example a scratchpad)."
+        )
+    return resolved
+
+
+def _write_reasoning(
+    folder: Path, run_name: str, rows: Sequence[tuple[str, OccAnswer]]
+) -> Path:
+    """One JSON line per question: id, status, references, reasoning."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{run_name}_reasoning.jsonl"
+    lines = [
+        json.dumps(
+            {
+                "id": question_id,
+                "status": parsed.status,
+                "references": list(parsed.references),
+                "reasoning": parsed.reasoning,
+            },
+            ensure_ascii=False,
+        )
+        for question_id, parsed in rows
+    ]
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return target
 
 
 async def generate_command(
@@ -455,8 +559,19 @@ async def generate_command(
     """Run the generator over the golden questions; returns the lines to print."""
     if options.top_k < 1:
         raise RunError(f"top_k must be >= 1, got {options.top_k}")
-    template = resolve_prompt(options.prompt)
+    occ = is_occ_prompt(options.prompt)
+    template = "" if occ else resolve_prompt(options.prompt)
     spec = parse_generator(options.generator)
+    reasoning_folder: Path | None = None
+    if options.dump_reasoning is not None:
+        if not occ:
+            raise RunError(
+                f"--dump-reasoning needs --prompt {OCC_PROMPT_NAME}: only OCC "
+                "models write reasoning"
+            )
+        reasoning_folder = _require_outside_repo(options.dump_reasoning)
+    if occ:
+        spec = occ_spec(spec)
     target = run_path(options)
     if target.exists() and not options.force:
         raise RunError(f"{target} already exists (--force overwrites it)")
@@ -515,10 +630,12 @@ async def generate_command(
         )
 
     records: list[AnswerRecord] = []
+    reasoning_rows: list[tuple[str, OccAnswer]] = []
+    warmup_prompt = OCC_WARMUP_PROMPT if occ else WARMUP_PROMPT
     async with services.generator_factory(spec) as generator:
         # One warm-up call so model loading is not part of the first timed answer.
         try:
-            async for _ in generator.stream(WARMUP_PROMPT, **spec.options):
+            async for _ in generator.stream(warmup_prompt, **spec.options):
                 pass
         except Exception as exc:
             raise RunError(
@@ -529,12 +646,17 @@ async def generate_command(
             citations = [
                 _citation(ref, payloads[ref], section) for ref, section in refs
             ]
-            prompt = build_generation_prompt(
-                entry.question,
-                citations,
-                template=template,
-                budget_tokens=options.budget_tokens,
-            )
+            if occ:
+                prompt = build_occ_prompt(
+                    entry.question, citations, budget_tokens=options.budget_tokens
+                )
+            else:
+                prompt = build_generation_prompt(
+                    entry.question,
+                    citations,
+                    template=template,
+                    budget_tokens=options.budget_tokens,
+                )
             try:
                 text, first_ms, total_ms = await _answer(
                     generator, prompt.text, spec.options
@@ -545,6 +667,11 @@ async def generate_command(
                 ) from exc
             if not text:
                 raise RunError(f"{entry.id}: the generator returned an empty answer")
+            parsed: OccAnswer | None = None
+            if occ:
+                parsed = parse_occ_output(text, prompt.evidence_count)
+                text = parsed.answer
+                reasoning_rows.append((entry.id, parsed))
             check = check_citations(text, prompt.evidence_count)
             records.append(
                 AnswerRecord(
@@ -555,6 +682,8 @@ async def generate_command(
                     first_token_ms=first_ms,
                     total_ms=total_ms,
                     citation_check=citation_summary(check),
+                    occ_status=parsed.status if parsed else None,
+                    references=parsed.references if parsed else None,
                 )
             )
             logger.info(
@@ -570,7 +699,6 @@ async def generate_command(
         meta=_meta(
             options,
             spec,
-            template,
             retrieval,
             golden_sha,
             git_version(services.git),
@@ -578,8 +706,12 @@ async def generate_command(
         ),
         questions=tuple(records),
     )
+    lines = summary_lines(run, target)
+    if reasoning_folder is not None:
+        dumped = _write_reasoning(reasoning_folder, options.name, reasoning_rows)
+        lines.append(f"reasoning written to {dumped}")
     save_gen_run(run, target)
-    return summary_lines(run, target)
+    return lines
 
 
 def summary_lines(run: GenRun, path: Path) -> list[str]:
@@ -591,17 +723,28 @@ def summary_lines(run: GenRun, path: Path) -> list[str]:
     totals = sorted(r.total_ms for r in run.questions)
     median = totals[len(totals) // 2]
     generator = run.meta["generator"]
-    return [
+    lines = [
         f"wrote {path} ({len(run.questions)} answers, "
         f"{generator['provider']}:{generator['model']}, "
         f"prompt {run.meta['prompt']['name']})",
         "citation rule: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())),
         f"answer time: median {median:.0f} ms",
     ]
+    statuses: dict[str, int] = {}
+    for record in run.questions:
+        if record.occ_status is not None:
+            statuses[record.occ_status] = statuses.get(record.occ_status, 0) + 1
+    if statuses:
+        counted = ", ".join(f"{k} {v}" for k, v in sorted(statuses.items()))
+        lines.insert(2, f"occ status: {counted}")
+    return lines
 
 
 __all__ = [
+    "OCC_PROMPT_NAME",
+    "OCC_PROMPT_SHA256",
     "PROMPTS",
+    "PROMPT_CHOICES",
     "PROMPT_V1",
     "PROMPT_V1_SHA256",
     "PROMPT_V2",
