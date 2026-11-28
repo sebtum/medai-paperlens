@@ -26,6 +26,8 @@ JUDGE_CAVEAT = (
     "human-verified"
 )
 NOT_AVAILABLE = "n/a"
+FAITHFUL_KAPPA_STOP = 0.4
+"""Owner stop: below this kappa on "faithful" the judge may not decide anything."""
 
 
 def _num(value: float | None, digits: int = 3) -> str:
@@ -129,6 +131,18 @@ def _rates_rows(a: RunRates, b: RunRates) -> list[list[str]]:
     ]
 
 
+def _comparison_stop(comparison: GenComparison) -> list[str]:
+    """Owner stop: the OCC candidate is clearly worse than the baseline."""
+    is_occ = comparison.b.run.meta.get("answer_format") == "occ"
+    if not (is_occ and comparison.paired.hi < 0):
+        return []
+    return [
+        "Result: owner stop. The upper end of the 95 % range is below 0, so the OCC "
+        "candidate is clearly worse than the baseline.",
+        "",
+    ]
+
+
 def render_gen_comparison(comparison: GenComparison) -> str:
     """B against A on "answer passes", the decision, per-type rows and all rates."""
     paired = comparison.paired
@@ -151,6 +165,7 @@ def render_gen_comparison(comparison: GenComparison) -> str:
         "",
         f"**{'B replaces A' if result.adopt else 'A stays'}**: {result.reason}.",
         "",
+        *_comparison_stop(comparison),
         _table(
             [
                 "Pass rate A",
@@ -216,6 +231,40 @@ def _kappa_cells(result: KappaResult) -> list[str]:
     return [f"{result.kappa:+.2f}", interval, _pct(result.agreement)]
 
 
+def _agreement_stop(report: AgreementReport) -> list[str]:
+    """Owner stop: the judge agrees too little with Claude on "faithful"."""
+    faithful = report.per_criterion.get("faithful")
+    if faithful is None:
+        return []
+    if faithful.kappa is None:
+        found = "is undefined"
+    elif faithful.kappa < FAITHFUL_KAPPA_STOP:
+        found = f"is {faithful.kappa:+.2f}, below {FAITHFUL_KAPPA_STOP:.2f}"
+    else:
+        return []
+    return [
+        f"Result: owner stop. Kappa on faithful {found}. No full-run judging before "
+        "the owner decides.",
+        "",
+    ]
+
+
+def _disagreement_block(report: AgreementReport) -> list[str]:
+    def answer(flag: bool) -> str:
+        return "yes" if flag else "no"
+
+    rows = [
+        [f"`{d.run}`", d.id, d.criterion, answer(d.rated), answer(d.judged)]
+        for d in report.disagreements
+    ]
+    body = (
+        _table(["Run", "Question", "Criterion", "Claude", "Judge"], rows)
+        if rows
+        else "None: the two raters agree on every item."
+    )
+    return ["## Disagreements", "", body, ""]
+
+
 def render_agreement(report: AgreementReport) -> str:
     """Kappa of the judge against Claude's ratings, per criterion."""
     rows = [
@@ -228,8 +277,8 @@ def render_agreement(report: AgreementReport) -> str:
             [
                 f"- Rated answers: {report.n} ({report.n_off_corpus} off-corpus) "
                 f"from runs {', '.join(f'`{r}`' for r in report.runs)}",
-                "- Raters: the Gemini judge and Claude, rating blind with the same "
-                "rubric. Neither is a human.",
+                "- Raters: the Gemini judge and Claude, rating blind on the same "
+                "four criteria. Neither is a human.",
                 "- Kappa: agreement after removing agreement by chance (1 = perfect, "
                 "0 = chance). Range: bootstrap 95 % percentile range, 1000 resamples, "
                 "seed 0. Undefined when one rater gives the same answer for every "
@@ -238,6 +287,8 @@ def render_agreement(report: AgreementReport) -> str:
         ),
         _table(["Criterion", "n", "Kappa", "95 % range", "Raw agreement"], rows),
         "",
+        *_agreement_stop(report),
+        *_disagreement_block(report),
     ]
     return "\n".join(out)
 
@@ -269,6 +320,7 @@ def render_stability(report: StabilityReport) -> str:
 
 
 __all__ = [
+    "FAITHFUL_KAPPA_STOP",
     "JUDGE_CAVEAT",
     "render_agreement",
     "render_gen_comparison",

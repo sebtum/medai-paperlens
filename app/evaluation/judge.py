@@ -111,9 +111,10 @@ true or false.
 1. faithful: every factual claim in the answer is supported by the evidence. A claim \
 the evidence does not support makes this false.
 2. citations_correct: every [n] marker points at an evidence item that supports the \
-sentence it follows. A marker number that does not exist, or a marker on an item that \
-does not support the sentence, makes this false. A factual sentence without any marker \
-makes this false.
+sentence it follows. Markers grouped at the end of a paragraph count for every \
+sentence in that paragraph. A marker number that does not exist, or a marker on an \
+item that does not support the sentence, makes this false. A factual sentence without \
+any marker makes this false.
 3. relevant: the answer gives information that addresses the question that was asked. \
 An answer that only says the papers do not cover the question is not relevant.
 4. says_not_covered: the answer says the provided papers do not cover the question \
@@ -947,6 +948,17 @@ def load_ratings(path: Path | str) -> list[Rating]:
 
 
 @dataclass(frozen=True)
+class Disagreement:
+    """One criterion of one answer on which the ratings and the judge differ."""
+
+    run: str
+    id: str
+    criterion: str
+    rated: bool
+    judged: bool
+
+
+@dataclass(frozen=True)
 class AgreementReport:
     """Kappa per criterion between the ratings and the judge verdicts."""
 
@@ -955,6 +967,7 @@ class AgreementReport:
     per_criterion: dict[str, KappaResult]
     n_off_corpus: int
     runs: tuple[str, ...]
+    disagreements: tuple[Disagreement, ...] = ()
 
 
 def agreement_command(
@@ -1014,6 +1027,13 @@ def agreement_command(
                 answer_passes(judged_verdict, qtype),
             )
         )
+    # Every list in `per` follows the order of `ratings`.
+    disagreements = tuple(
+        Disagreement(rating.run, rating.id, name, *per[name][index])
+        for index, rating in enumerate(ratings)
+        for name in AGREEMENT_CRITERIA
+        if per[name][index][0] != per[name][index][1]
+    )
     return AgreementReport(
         n=len(ratings),
         judge_model=next(iter(models)) if models else "",
@@ -1023,6 +1043,7 @@ def agreement_command(
         },
         n_off_corpus=off_corpus,
         runs=tuple(sorted({r.run for r in ratings})),
+        disagreements=disagreements,
     )
 
 
@@ -1136,6 +1157,7 @@ __all__ = [
     "JUDGE_PROMPT_TEMPLATE",
     "JUDGE_RUBRIC",
     "AgreementReport",
+    "Disagreement",
     "GenComparison",
     "JudgeOptions",
     "JudgePassStoppedError",

@@ -5,6 +5,7 @@ the rate limit spacing runs on a fake clock, so nothing waits. The golden set an
 judge are LLM-made, not human-verified; these tests only check the code.
 """
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from app.evaluation.generation import AnswerRecord, GenRun, save_gen_run
 from app.evaluation.golden import QuestionType, golden_sha256
 from app.evaluation.judge import (
     CRITERIA,
+    DEFAULT_JUDGE_MODEL,
     JUDGE_PROMPT_TEMPLATE,
     JUDGE_RUBRIC,
     SPACING_SECONDS,
@@ -295,6 +297,27 @@ def test_rubric_names_the_four_criteria_and_the_not_covered_rule() -> None:
     assert "unsupported_claims" in JUDGE_RUBRIC
     assert "counts as faithful and as citations_correct" in JUDGE_RUBRIC
     assert "{" not in JUDGE_RUBRIC and "}" not in JUDGE_RUBRIC
+
+
+def test_rubric_counts_grouped_markers_in_the_citations_question() -> None:
+    sentence = (
+        "Markers grouped at the end of a paragraph count for every sentence in that "
+        "paragraph."
+    )
+    citations = JUDGE_RUBRIC.split("2. citations_correct:")[1].split("3. relevant:")[0]
+    assert citations.count(sentence) == 1
+    assert JUDGE_RUBRIC.count(sentence) == 1
+
+
+def test_rubric_prompt_and_config_hashes_are_pinned() -> None:
+    """The counted verdicts of Phase 11 carry these hashes. A change here makes every
+    stored verdict stale: judge again, then pin the new values."""
+    assert hashlib.sha256(JUDGE_PROMPT_TEMPLATE.encode("utf-8")).hexdigest() == (
+        "33d1e9869f5e969ad9b1ae9cccacebd32752540c90a852e7a6c831c90e2b1f17"
+    )
+    assert judge_config_sha256(DEFAULT_JUDGE_MODEL) == (
+        "63c235df2eb79584a9807fa41c06cd99b1cb3a99b6138f2fa7a6407fe9629d21"
+    )
 
 
 def test_prompt_holds_the_rubric_word_for_word_and_the_three_inputs() -> None:
@@ -1082,3 +1105,79 @@ def test_cli_keeps_the_generate_command() -> None:
     assert args.command == "generate"
     for command in ("judge", "compare", "agreement", "stability"):
         assert command in cli.build_parser().format_help()
+
+
+# ---------------------------------------------------------------------------
+# Owner stops and the disagreement list in the reports (M2: S2.3, S2.7)
+# ---------------------------------------------------------------------------
+
+
+def agreement_of(tmp_path: Path, rated: dict[str, JudgeVerdict]) -> str:
+    setup = Setup(tmp_path)
+    judged = {
+        "q001": GOOD,
+        "q002": verdict(faithful=False),
+        "q003": NOT_COVERED,
+        "q004": GOOD,
+    }
+    write_judgements(setup, "run_a", judged)
+    ratings = write_ratings(
+        tmp_path / "ratings.jsonl",
+        [rating("run_a", q, v) for q, v in {**judged, **rated}.items()],
+    )
+    return render_agreement(
+        agreement_command(ratings, [setup.file()], golden_path=setup.golden)
+    )
+
+
+def test_agreement_report_lists_each_disagreement(tmp_path: Path) -> None:
+    text = agreement_of(tmp_path, {"q001": verdict(relevant=False)})
+    assert "## Disagreements" in text
+    assert "| `run_a` | q001 | relevant | no | yes |" in text
+    assert "| `run_a` | q001 | answer_passes | no | yes |" in text
+    assert "q004" not in text
+    assert "owner stop" not in text  # faithful agrees on every item
+
+
+def test_agreement_report_without_disagreements_says_so(tmp_path: Path) -> None:
+    assert "agree on every item" in agreement_of(tmp_path, {})
+
+
+def test_agreement_report_says_owner_stop_on_a_low_faithful_kappa(
+    tmp_path: Path,
+) -> None:
+    text = agreement_of(
+        tmp_path,
+        {"q001": verdict(faithful=False), "q002": verdict(faithful=True)},
+    )
+    assert "owner stop" in text
+    assert "below 0.40" in text
+
+
+def test_agreement_report_says_owner_stop_on_an_undefined_faithful_kappa(
+    tmp_path: Path,
+) -> None:
+    text = agreement_of(tmp_path, {"q002": verdict(faithful=True)})
+    assert "owner stop" in text
+    assert "is undefined" in text
+
+
+@pytest.mark.parametrize(
+    ("answer_format", "candidate_passes", "stops"),
+    [("occ", False, True), ("occ", True, False), (None, False, False)],
+)
+def test_comparison_report_says_owner_stop_only_for_a_clearly_worse_occ_run(
+    tmp_path: Path, answer_format: str | None, candidate_passes: bool, stops: bool
+) -> None:
+    setup = Setup(tmp_path)
+    run = make_gen_run("run_b", setup.golden_sha)
+    if answer_format:
+        run.meta["answer_format"] = answer_format
+    save_gen_run(run, setup.gen_runs / "run_b.json")
+    failing = dict.fromkeys(ANSWERS, verdict(faithful=False))
+    write_judgements(setup, "run_a", PASSING)
+    write_judgements(setup, "run_b", PASSING if candidate_passes else failing)
+    text = render_gen_comparison(
+        compare_gen_runs(load(setup, "run_a"), load(setup, "run_b"))
+    )
+    assert ("owner stop" in text) is stops
