@@ -39,3 +39,7 @@ build/
 /data/pdfs/
 /data/parsed/*
 !/data/parsed/.gitkeep
+
+# Phase 11: answers of an unfinished generation run (the same command resumes it)
+/data/eval/gen_runs/*.partial.json
+/data/eval/gen_runs/*.partial.json.tmp

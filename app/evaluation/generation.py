@@ -14,9 +14,14 @@ change between runs; retrieval is fixed.
   stay in memory. The run file stores only `(paper_id, chunk_index)` per evidence item,
   after the budget guard dropped what did not fit. It holds no paper text.
 - The answers are our own generated text and are committed with the run.
-- A generation error or an empty answer fails the whole run, naming the question id.
-  The run file is written once, at the end, through a temporary file; an interrupted
-  run leaves no file.
+- Every finished answer is saved at once to `<name>.partial.json` (gitignored), through
+  a temporary file. A generation error or an empty answer stops the run, naming the
+  question id; a failed or interrupted run leaves only that partial file.
+- Running the same command again resumes: only the missing questions are generated.
+  A partial file written with other settings is refused; `--force` discards it.
+- `<name>.json` is written once, when every question is answered, and the partial file
+  is removed. A partial file is not a run: `load_gen_run` refuses it, so it is never
+  judged or compared.
 
 Every run record says it is only as good as the golden set, which is LLM-labelled
 (Claude), not human-verified.
@@ -338,8 +343,18 @@ def save_gen_run(run: GenRun, path: Path | str) -> None:
 
 
 def load_gen_run(path: Path | str) -> GenRun:
-    """Read a run file written by `save_gen_run`; errors name the file."""
-    source = Path(path)
+    """Read a finished run file; errors name the file. A partial run is refused."""
+    run = _read_gen_run(Path(path))
+    if run.meta.get("partial"):
+        raise GenRunFormatError(
+            f"{path}: an unfinished (partial) run, not a result; run the same "
+            "generate command again to finish it"
+        )
+    return run
+
+
+def _read_gen_run(source: Path) -> GenRun:
+    """Parse a run file written by `save_gen_run`, finished or partial."""
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -402,6 +417,11 @@ class GenerateOptions:
 
 def run_path(options: GenerateOptions) -> Path:
     return options.out_dir / f"{options.name}.json"
+
+
+def partial_path(options: GenerateOptions) -> Path:
+    """Where the finished answers of an unfinished run are kept."""
+    return options.out_dir / f"{options.name}.partial.json"
 
 
 def _select_entries(
@@ -474,6 +494,7 @@ def _meta(
     golden_sha: str,
     git: str,
     question_ids: Sequence[str],
+    sessions: int,
 ) -> dict[str, Any]:
     occ = is_occ_prompt(options.prompt)
     generator: dict[str, Any] = {
@@ -513,11 +534,68 @@ def _meta(
         "git_version": git,
         "question_count": len(question_ids),
         "subset": bool(options.questions),
+        "sessions": sessions,
     }
     if occ:
         meta["answer_format"] = OCC_PROMPT_NAME
         meta["reference_rule_version"] = OCC_REFERENCE_RULE_VERSION
     return meta
+
+
+async def _answer_question(
+    generator: Any,
+    spec: GeneratorSpec,
+    options: GenerateOptions,
+    entry: GoldenEntry,
+    refs: Sequence[tuple[tuple[str, int], str]],
+    payloads: Mapping[tuple[str, int], ChunkPayload],
+    *,
+    failure_hint: str,
+) -> tuple[AnswerRecord, OccAnswer | None]:
+    """Build one prompt, time its answer and record it; `RunError` names the question.
+
+    The second value is the parsed OCC output (with the reasoning), `None` otherwise.
+    """
+    occ = is_occ_prompt(options.prompt)
+    citations = [_citation(ref, payloads[ref], section) for ref, section in refs]
+    if occ:
+        prompt = build_occ_prompt(
+            entry.question, citations, budget_tokens=options.budget_tokens
+        )
+    else:
+        prompt = build_generation_prompt(
+            entry.question,
+            citations,
+            template=resolve_prompt(options.prompt),
+            budget_tokens=options.budget_tokens,
+        )
+    try:
+        text, first_ms, total_ms = await _answer(generator, prompt.text, spec.options)
+    except Exception as exc:
+        raise RunError(
+            f"{entry.id}: generation failed: {type(exc).__name__}: {exc}{failure_hint}"
+        ) from exc
+    if not text:
+        raise RunError(
+            f"{entry.id}: the generator returned an empty answer{failure_hint}"
+        )
+    parsed: OccAnswer | None = None
+    if occ:
+        parsed = parse_occ_output(text, prompt.evidence_count)
+        text = parsed.answer
+    check = check_citations(text, prompt.evidence_count)
+    record = AnswerRecord(
+        id=entry.id,
+        type=entry.type,
+        evidence=tuple(ref for ref, _ in refs[: prompt.evidence_count]),
+        answer=text,
+        first_token_ms=first_ms,
+        total_ms=total_ms,
+        citation_check=citation_summary(check),
+        occ_status=parsed.status if parsed else None,
+        references=parsed.references if parsed else None,
+    )
+    return record, parsed
 
 
 def _require_outside_repo(directory: Path) -> Path:
@@ -531,26 +609,155 @@ def _require_outside_repo(directory: Path) -> Path:
     return resolved
 
 
-def _write_reasoning(
-    folder: Path, run_name: str, rows: Sequence[tuple[str, OccAnswer]]
-) -> Path:
-    """One JSON line per question: id, status, references, reasoning."""
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"{run_name}_reasoning.jsonl"
-    lines = [
-        json.dumps(
-            {
-                "id": question_id,
-                "status": parsed.status,
-                "references": list(parsed.references),
-                "reasoning": parsed.reasoning,
-            },
-            ensure_ascii=False,
+# ---------------------------------------------------------------------------
+# Resume: the partial run file and the reasoning dump
+# ---------------------------------------------------------------------------
+
+
+def _resume_settings(
+    options: GenerateOptions,
+    spec: GeneratorSpec,
+    golden_sha: str,
+    question_ids: Sequence[str],
+) -> dict[str, Any]:
+    """What every session of one run must share, under the names the errors print."""
+    occ = is_occ_prompt(options.prompt)
+    return {
+        "generator": {
+            "provider": spec.provider,
+            "model": spec.model,
+            "think": spec.think,
+            "num_ctx": spec.num_ctx,
+            "options": dict(spec.options),
+        },
+        "prompt": options.prompt,
+        "prompt_sha256": (
+            OCC_PROMPT_SHA256 if occ else prompt_sha256(resolve_prompt(options.prompt))
+        ),
+        "reference_rule_version": OCC_REFERENCE_RULE_VERSION if occ else None,
+        "retrieval_run": options.retrieval_run,
+        "golden_sha256": golden_sha,
+        "top_k": options.top_k,
+        "evidence_budget_tokens": options.budget_tokens,
+        "questions": list(question_ids),
+    }
+
+
+def _load_partial(
+    source: Path, settings: Mapping[str, Any]
+) -> tuple[list[AnswerRecord], int]:
+    """The answers saved by earlier sessions, and the number of those sessions.
+
+    No file means a fresh start. A file written with other settings, or one that cannot
+    be read, is a `RunError`: it is never replaced without `--force`.
+    """
+    if not source.exists():
+        return [], 0
+    try:
+        run = _read_gen_run(source)
+        stored = dict(run.meta["settings"])
+        sessions = int(run.meta["sessions"])
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise RunError(
+            f"{source} cannot be read as a partial run ({exc}); --force discards it "
+            "and starts over"
+        ) from exc
+    changed = [name for name, value in settings.items() if stored.get(name) != value]
+    if changed:
+        raise RunError(
+            f"{source} was written with other settings; different: "
+            f"{', '.join(changed)}. Use the same settings to resume, or add --force to "
+            "discard it and start over."
         )
-        for question_id, parsed in rows
-    ]
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    return target
+    ids = [record.id for record in run.questions]
+    if len(set(ids)) != len(ids) or not set(ids) <= set(settings["questions"]):
+        raise RunError(
+            f"{source} holds repeated or unknown question ids; --force discards it "
+            "and starts over"
+        )
+    return list(run.questions), sessions
+
+
+def _save_partial(
+    target: Path,
+    name: str,
+    settings: Mapping[str, Any],
+    records: Sequence[AnswerRecord],
+    sessions: int,
+) -> None:
+    meta = {
+        "name": name,
+        "partial": True,
+        "note": GEN_RUN_NOTE,
+        "sessions": sessions,
+        "settings": dict(settings),
+    }
+    save_gen_run(GenRun(meta=meta, questions=tuple(records)), target)
+
+
+def _trim_reasoning(target: Path, keep: set[str]) -> int:
+    """Keep one dump line per saved answer; returns how many of `keep` have one.
+
+    Drops the line of an answer that was never saved (a crash between the two writes),
+    a line cut off by a crash, and everything on a fresh start (`keep` empty).
+    """
+    if not target.exists():
+        return 0
+    kept: dict[str, str] = {}
+    # Split on "\n" only: the reasoning may hold other Unicode line separators.
+    for line in target.read_text(encoding="utf-8", errors="replace").split("\n"):
+        try:
+            question_id = str(json.loads(line)["id"])
+        except ValueError, KeyError, TypeError:
+            continue
+        if question_id in keep:
+            kept.setdefault(question_id, line)
+    if not kept:
+        target.unlink()
+        return 0
+    temporary = target.with_name(target.name + ".tmp")
+    try:
+        temporary.write_text(
+            "".join(f"{line}\n" for line in kept.values()),
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return len(kept)
+
+
+def _append_reasoning(target: Path, question_id: str, parsed: OccAnswer) -> None:
+    """One JSON line per question: id, status, references, reasoning."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(
+        {
+            "id": question_id,
+            "status": parsed.status,
+            "references": list(parsed.references),
+            "reasoning": parsed.reasoning,
+        },
+        ensure_ascii=False,
+    )
+    with target.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(line + "\n")
+
+
+def _resume_hint(options: GenerateOptions, saved: int) -> str:
+    """The end of a failure message: what is saved and how to go on."""
+    if not saved:
+        return ""
+    if run_path(options).exists():
+        how = (
+            f"to resume, move the older {run_path(options).name} away and run the "
+            "command again without --force"
+        )
+    elif options.force:
+        how = "run the command again without --force to resume"
+    else:
+        how = "run the same command again to resume"
+    return f" ({saved} answers are saved in {partial_path(options)}; {how})"
 
 
 async def generate_command(
@@ -560,7 +767,8 @@ async def generate_command(
     if options.top_k < 1:
         raise RunError(f"top_k must be >= 1, got {options.top_k}")
     occ = is_occ_prompt(options.prompt)
-    template = "" if occ else resolve_prompt(options.prompt)
+    if not occ:
+        resolve_prompt(options.prompt)  # refuse an unknown prompt before any work
     spec = parse_generator(options.generator)
     reasoning_folder: Path | None = None
     if options.dump_reasoning is not None:
@@ -573,8 +781,15 @@ async def generate_command(
     if occ:
         spec = occ_spec(spec)
     target = run_path(options)
+    partial = partial_path(options)
     if target.exists() and not options.force:
-        raise RunError(f"{target} already exists (--force overwrites it)")
+        unfinished = (
+            f"; {partial.name} holds an unfinished newer run, move {target.name} away "
+            "to resume it"
+            if partial.exists()
+            else ""
+        )
+        raise RunError(f"{target} already exists (--force overwrites it){unfinished}")
 
     golden_sha = golden_sha256(options.golden_path)
     entries = _select_entries(load_golden(options.golden_path), options.questions)
@@ -594,6 +809,12 @@ async def generate_command(
     collection = retrieval.meta.config.get("collection")
     if not isinstance(collection, str) or not collection:
         raise RunError(f"retrieval run {retrieval.meta.name!r} names no collection")
+
+    question_ids = [e.id for e in entries]
+    settings = _resume_settings(options, spec, golden_sha, question_ids)
+    saved, earlier_sessions = (
+        ([], 0) if options.force else _load_partial(partial, settings)
+    )
 
     refs_per_question: dict[str, list[tuple[tuple[str, int], str]]] = {}
     for entry in entries:
@@ -629,72 +850,83 @@ async def generate_command(
             + ", ".join(absent)
         )
 
-    records: list[AnswerRecord] = []
-    reasoning_rows: list[tuple[str, OccAnswer]] = []
-    warmup_prompt = OCC_WARMUP_PROMPT if occ else WARMUP_PROMPT
-    async with services.generator_factory(spec) as generator:
-        # One warm-up call so model loading is not part of the first timed answer.
-        try:
-            async for _ in generator.stream(warmup_prompt, **spec.options):
-                pass
-        except Exception as exc:
-            raise RunError(
-                f"warm-up call to {spec.label} failed: {type(exc).__name__}: {exc}"
-            ) from exc
-        for entry in entries:
-            refs = refs_per_question[entry.id]
-            citations = [
-                _citation(ref, payloads[ref], section) for ref, section in refs
-            ]
-            if occ:
-                prompt = build_occ_prompt(
-                    entry.question, citations, budget_tokens=options.budget_tokens
-                )
-            else:
-                prompt = build_generation_prompt(
-                    entry.question,
-                    citations,
-                    template=template,
-                    budget_tokens=options.budget_tokens,
-                )
-            try:
-                text, first_ms, total_ms = await _answer(
-                    generator, prompt.text, spec.options
-                )
-            except Exception as exc:
-                raise RunError(
-                    f"{entry.id}: generation failed: {type(exc).__name__}: {exc}"
-                ) from exc
-            if not text:
-                raise RunError(f"{entry.id}: the generator returned an empty answer")
-            parsed: OccAnswer | None = None
-            if occ:
-                parsed = parse_occ_output(text, prompt.evidence_count)
-                text = parsed.answer
-                reasoning_rows.append((entry.id, parsed))
-            check = check_citations(text, prompt.evidence_count)
-            records.append(
-                AnswerRecord(
-                    id=entry.id,
-                    type=entry.type,
-                    evidence=tuple(ref for ref, _ in refs[: prompt.evidence_count]),
-                    answer=text,
-                    first_token_ms=first_ms,
-                    total_ms=total_ms,
-                    citation_check=citation_summary(check),
-                    occ_status=parsed.status if parsed else None,
-                    references=parsed.references if parsed else None,
-                )
-            )
-            logger.info(
-                "%s: %d evidence, first token %.0f ms, total %.0f ms, rule %s",
-                entry.id,
-                prompt.evidence_count,
-                first_ms,
-                total_ms,
-                check.status,
+    records: list[AnswerRecord] = list(saved)
+    done = {record.id for record in records}
+    pending = [entry for entry in entries if entry.id not in done]
+    sessions = earlier_sessions
+    dump = (
+        reasoning_folder / f"{options.name}_reasoning.jsonl"
+        if reasoning_folder is not None
+        else None
+    )
+    if saved:
+        logger.info(
+            "resuming %s: %d of %d answers are saved, %d to generate",
+            options.name,
+            len(saved),
+            len(entries),
+            len(pending),
+        )
+
+    def clear_replaced_files() -> None:
+        """Drop what this session replaces. Called only once it is able to go on."""
+        if options.force:
+            partial.unlink(missing_ok=True)
+        if dump is None:
+            return
+        in_dump = _trim_reasoning(dump, done)
+        if in_dump < len(done):
+            logger.warning(
+                "%s holds the reasoning of only %d of the %d saved answers",
+                dump,
+                in_dump,
+                len(done),
             )
 
+    if not pending:  # every answer is saved: no model is needed, only the final file
+        clear_replaced_files()
+    else:
+        warmup_prompt = OCC_WARMUP_PROMPT if occ else WARMUP_PROMPT
+        async with services.generator_factory(spec) as generator:
+            # One warm-up call so model loading is not part of the first timed answer.
+            try:
+                async for _ in generator.stream(warmup_prompt, **spec.options):
+                    pass
+            except Exception as exc:
+                raise RunError(
+                    f"warm-up call to {spec.label} failed: {type(exc).__name__}: {exc}"
+                ) from exc
+            clear_replaced_files()
+            for entry in pending:
+                record, parsed = await _answer_question(
+                    generator,
+                    spec,
+                    options,
+                    entry,
+                    refs_per_question[entry.id],
+                    payloads,
+                    failure_hint=_resume_hint(options, len(records)),
+                )
+                records.append(record)
+                sessions = earlier_sessions + 1  # this process added an answer
+                # Reasoning first: a crash between the two writes leaves an extra
+                # dump line, which the next session removes, never a missing one.
+                if dump is not None and parsed is not None:
+                    _append_reasoning(dump, entry.id, parsed)
+                _save_partial(partial, options.name, settings, records, sessions)
+                logger.info(
+                    "%s (%d of %d): %d evidence, first token %.0f ms, total %.0f ms, "
+                    "rule %s",
+                    entry.id,
+                    len(records),
+                    len(entries),
+                    len(record.evidence),
+                    record.first_token_ms,
+                    record.total_ms,
+                    record.citation_check["status"],
+                )
+
+    by_id = {record.id: record for record in records}
     run = GenRun(
         meta=_meta(
             options,
@@ -702,15 +934,21 @@ async def generate_command(
             retrieval,
             golden_sha,
             git_version(services.git),
-            [e.id for e in entries],
+            question_ids,
+            sessions,
         ),
-        questions=tuple(records),
+        questions=tuple(by_id[question_id] for question_id in question_ids),
     )
     lines = summary_lines(run, target)
-    if reasoning_folder is not None:
-        dumped = _write_reasoning(reasoning_folder, options.name, reasoning_rows)
-        lines.append(f"reasoning written to {dumped}")
+    if saved:
+        lines.append(
+            f"resumed: {len(saved)} answers were saved by earlier runs of this "
+            f"command ({sessions} sessions in total)"
+        )
+    if dump is not None:
+        lines.append(f"reasoning written to {dump}")
     save_gen_run(run, target)
+    partial.unlink(missing_ok=True)
     return lines
 
 
@@ -758,6 +996,7 @@ __all__ = [
     "generate_command",
     "load_gen_run",
     "parse_generator",
+    "partial_path",
     "prompt_sha256",
     "save_gen_run",
 ]

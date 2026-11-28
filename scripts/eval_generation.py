@@ -141,7 +141,10 @@ def _add_generate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "must be outside the repository (the reasoning quotes paper text).",
     )
     generate.add_argument(
-        "--force", action="store_true", help="Overwrite an existing run file."
+        "--force",
+        action="store_true",
+        help="Overwrite an existing run file and discard a partial one (start over). "
+        "Without it, the same command resumes an unfinished run.",
     )
 
 

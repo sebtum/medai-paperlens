@@ -164,6 +164,12 @@ class FakeGenerator:
             yield word + " "
 
 
+FIVE_ROWS = [
+    {"id": f"q00{n}", "question": f"Invented question number {n}?", "type": "factual"}
+    for n in range(1, 6)
+]
+
+
 def write_golden(path: Path, rows: list[dict[str, Any]] | None = None) -> str:
     lines = [json.dumps(row) for row in rows or GOLDEN_ROWS]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -179,7 +185,12 @@ def make_hits() -> list[RankedHit]:
 
 
 def write_retrieval_run(
-    runs_dir: Path, golden_sha: str, *, name: str = RETRIEVAL_RUN, hits: int = 3
+    runs_dir: Path,
+    golden_sha: str,
+    *,
+    name: str = RETRIEVAL_RUN,
+    hits: int = 3,
+    rows: list[dict[str, Any]] | None = None,
 ) -> None:
     questions = tuple(
         QuestionRun(
@@ -187,7 +198,7 @@ def write_retrieval_run(
             type=QuestionType(row["type"]),
             hits=tuple(make_hits()[:hits]),
         )
-        for row in GOLDEN_ROWS
+        for row in rows or GOLDEN_ROWS
     )
     meta = RunMeta(
         name=name,
@@ -510,24 +521,33 @@ async def test_golden_hash_mismatch_stops_before_any_call(tmp_path: Path) -> Non
     assert not setup.run_file.exists()
 
 
+def assert_only_a_partial_file(setup: Setup, ids: list[str]) -> None:
+    """No finished run file; the answers given so far are in the partial file."""
+    assert [p.name for p in setup.out_dir.iterdir()] == ["test_run.partial.json"]
+    stored = json.loads(
+        (setup.out_dir / "test_run.partial.json").read_text(encoding="utf-8")
+    )
+    assert stored["meta"]["partial"] is True
+    assert [q["id"] for q in stored["questions"]] == ids
+
+
 async def test_empty_answer_fails_the_run_with_the_question_id(tmp_path: Path) -> None:
     setup = Setup(tmp_path, empty_on="How is the model trained?")
     with pytest.raises(RunError, match="q002: the generator returned an empty answer"):
         await generate_command(setup.options(), setup.services)
-    assert not setup.out_dir.exists() or not list(setup.out_dir.iterdir())
+    assert_only_a_partial_file(setup, ["q001"])
 
 
-async def test_generation_error_fails_the_run_and_leaves_no_file(
+async def test_generation_error_fails_the_run_and_leaves_no_finished_file(
     tmp_path: Path,
 ) -> None:
     setup = Setup(tmp_path, fail_on="How is the model trained?")
     with pytest.raises(RunError, match="q002: generation failed: ConnectionError"):
         await generate_command(setup.options(), setup.services)
-    # q001 had been answered already, but nothing is written for a partial run.
-    assert not setup.out_dir.exists() or not list(setup.out_dir.iterdir())
+    assert_only_a_partial_file(setup, ["q001"])
 
 
-async def test_interrupted_run_leaves_no_file(tmp_path: Path) -> None:
+async def test_interrupted_run_leaves_no_finished_file(tmp_path: Path) -> None:
     class Interrupted(FakeGenerator):
         async def stream(
             self, prompt: str | Sequence[Mapping[str, str]], **kwargs: Any
@@ -541,7 +561,7 @@ async def test_interrupted_run_leaves_no_file(tmp_path: Path) -> None:
     setup.generator = Interrupted()
     with pytest.raises(KeyboardInterrupt):
         await generate_command(setup.options(), setup.services)
-    assert not setup.out_dir.exists() or not list(setup.out_dir.iterdir())
+    assert_only_a_partial_file(setup, ["q001"])
 
 
 async def test_warm_up_failure_is_a_run_error(tmp_path: Path) -> None:
@@ -1004,7 +1024,9 @@ async def test_dump_reasoning_needs_the_occ_prompt(tmp_path: Path) -> None:
     assert not (tmp_path / "dump").exists()
 
 
-async def test_a_failed_occ_run_writes_no_reasoning(tmp_path: Path) -> None:
+async def test_a_failed_occ_run_keeps_the_reasoning_of_the_saved_answers_only(
+    tmp_path: Path,
+) -> None:
     setup = occ_setup(tmp_path, fail_on="How is the model trained?")
     folder = tmp_path / "dump"
     with pytest.raises(RunError, match="q002: generation failed"):
@@ -1012,5 +1034,444 @@ async def test_a_failed_occ_run_writes_no_reasoning(tmp_path: Path) -> None:
             setup.options(generator=OCC_GENERATOR, prompt="occ", dump_reasoning=folder),
             setup.services,
         )
-    assert not folder.exists()
+    assert dumped_ids(folder / "test_run_reasoning.jsonl") == ["q001"]
     assert not setup.run_file.exists()
+
+
+# ---------------------------------------------------------------------------
+# Save after every answer, and resume (S2.9 to S2.12)
+# ---------------------------------------------------------------------------
+
+RESUME_IDS = [row["id"] for row in FIVE_ROWS]
+THIRD = "Invented question number 3?"
+
+
+def dumped_ids(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    return [json.loads(line)["id"] for line in text.split("\n") if line]
+
+
+class ResumeRun:
+    """Five invented questions, an OCC run named `occ_resume`, driven by the CLI."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.setup = occ_setup(tmp_path, fail_on=THIRD)
+        write_golden(self.setup.golden, FIVE_ROWS)
+        self.setup.golden_sha = golden_sha256(self.setup.golden)
+        write_retrieval_run(self.setup.runs_dir, self.setup.golden_sha, rows=FIVE_ROWS)
+        self.dump_folder = tmp_path / "dump"
+        self.run_file = self.setup.out_dir / "occ_resume.json"
+        self.partial = self.setup.out_dir / "occ_resume.partial.json"
+        self.dump = self.dump_folder / "occ_resume_reasoning.jsonl"
+
+    def generator(self, **kwargs: Any) -> OccFakeGenerator:
+        """Replace the model with a fresh one, as a new process would have."""
+        generator = OccFakeGenerator(**kwargs)
+        self.setup.generator = generator
+        return generator
+
+    def run(self, *extra: str, ids: str = ",".join(RESUME_IDS)) -> int:
+        return cli.main(
+            [
+                "generate",
+                "--name",
+                "occ_resume",
+                "--generator",
+                OCC_GENERATOR,
+                "--prompt",
+                "occ",
+                "--retrieval-run",
+                RETRIEVAL_RUN,
+                "--questions",
+                ids,
+                "--golden",
+                str(self.setup.golden),
+                "--runs-dir",
+                str(self.setup.runs_dir),
+                "--out-dir",
+                str(self.setup.out_dir),
+                *extra,
+            ],
+            services=self.setup.services,
+            load_env=lambda: None,
+        )
+
+    def asked(self) -> list[str]:
+        """The question ids the current model was asked, warm-up aside."""
+        return [
+            row["id"]
+            for prompt, _ in self.setup.generator.calls
+            for row in FIVE_ROWS
+            if row["question"] in prompt
+        ]
+
+    def partial_data(self) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(self.partial.read_text(encoding="utf-8"))
+        return data
+
+    def partial_ids(self) -> list[str]:
+        return [q["id"] for q in self.partial_data()["questions"]]
+
+
+def test_a_failure_on_the_third_question_keeps_the_first_two_answers(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    with caplog.at_level("ERROR"):
+        code = resume.run()
+    assert code == 1
+    assert resume.partial_ids() == ["q001", "q002"]
+    assert not resume.run_file.exists()
+    assert [p.name for p in resume.setup.out_dir.iterdir()] == [resume.partial.name]
+    assert "q003: generation failed" in caplog.text
+    assert "2 answers are saved" in caplog.text
+    assert "run the same command again to resume" in caplog.text
+
+
+def test_each_answer_is_on_disk_before_the_next_question_starts(
+    tmp_path: Path,
+) -> None:
+    resume = ResumeRun(tmp_path)
+    on_disk: list[list[str]] = []
+
+    class Watching(OccFakeGenerator):
+        async def stream(
+            self, prompt: str | Sequence[Mapping[str, str]], **kwargs: Any
+        ) -> AsyncIterator[str]:
+            if prompt != OCC_WARMUP_PROMPT:
+                on_disk.append(resume.partial_ids() if resume.partial.exists() else [])
+            async for token in super().stream(prompt, **kwargs):
+                yield token
+
+    resume.setup.generator = Watching()
+    assert resume.run() == 0
+    assert on_disk == [RESUME_IDS[:count] for count in range(5)]
+
+
+def test_a_partial_run_is_refused_as_a_finished_run(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    with pytest.raises(GenRunFormatError, match="unfinished"):
+        load_gen_run(resume.partial)
+
+
+def test_a_partial_file_holds_no_reasoning_and_no_chunk_text(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    raw = resume.partial.read_text(encoding="utf-8")
+    assert REASONING_SENTINEL not in raw
+    assert "invented quote" not in raw
+    for text in CHUNK_TEXT.values():
+        assert text not in raw
+
+
+def test_the_same_command_generates_only_the_missing_questions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    model = resume.generator()
+    capsys.readouterr()
+
+    assert resume.run() == 0
+
+    assert resume.asked() == ["q003", "q004", "q005"]
+    assert model.calls[0][0] == OCC_WARMUP_PROMPT  # a new process warms up again
+    run = load_gen_run(resume.run_file)
+    assert [q.id for q in run.questions] == RESUME_IDS
+    assert run.meta["sessions"] == 2
+    assert run.meta["question_count"] == 5
+    assert "partial" not in run.meta
+    assert not resume.partial.exists()
+    out = capsys.readouterr().out
+    assert "resumed: 2 answers" in out and "2 sessions" in out
+
+
+def test_a_run_in_one_go_records_one_session(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.generator()
+    assert resume.run() == 0
+    assert load_gen_run(resume.run_file).meta["sessions"] == 1
+    assert not resume.partial.exists()
+
+
+def test_a_session_that_adds_no_answer_is_not_counted(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    assert resume.run() == 1  # the third question fails again, nothing new
+    assert resume.partial_data()["meta"]["sessions"] == 1
+    resume.generator()
+    assert resume.run() == 0
+    assert load_gen_run(resume.run_file).meta["sessions"] == 2
+
+
+def test_a_resume_with_all_answers_saved_needs_no_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash after the last answer, before the final file was written."""
+    resume = ResumeRun(tmp_path)
+    resume.generator()
+
+    def crash(run: Any, path: Path | str) -> None:
+        if Path(path) == resume.run_file:
+            raise OSError("disk full")
+        save_gen_run(run, path)
+
+    monkeypatch.setattr("app.evaluation.generation.save_gen_run", crash)
+    assert resume.run() == 1
+    assert resume.partial_ids() == RESUME_IDS
+    monkeypatch.undo()
+    model = resume.generator()
+
+    assert resume.run() == 0
+
+    assert model.calls == []
+    assert load_gen_run(resume.run_file).meta["sessions"] == 1
+    assert not resume.partial.exists()
+
+
+def test_a_resume_with_another_top_k_is_refused_by_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run("--top-k", "3")
+    before = resume.partial.read_bytes()
+    model = resume.generator()
+
+    with caplog.at_level("ERROR"):
+        code = resume.run("--top-k", "2")
+
+    assert code == 1
+    assert "different: top_k." in caplog.text
+    assert "--force" in caplog.text
+    assert model.calls == []
+    assert resume.partial.read_bytes() == before
+    assert not resume.run_file.exists()
+
+
+@pytest.mark.parametrize(
+    ("extra", "env", "named"),
+    [
+        (["--budget-tokens", "900"], {}, "evidence_budget_tokens"),
+        ([], {"OLLAMA_NUM_CTX": "4096"}, "generator"),
+        (["--questions", "q001,q002,q003"], {}, "questions"),
+    ],
+)
+def test_every_other_changed_setting_is_refused_by_name(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: list[str],
+    env: dict[str, str],
+    named: str,
+) -> None:
+    monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    model = resume.generator()
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    with caplog.at_level("ERROR"):
+        assert resume.run(*extra) == 1
+    assert f"different: {named}." in caplog.text
+    assert model.calls == []
+
+
+def test_a_changed_golden_file_is_refused_by_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    rows = [{**FIVE_ROWS[0], "question": "Another invented one?"}, *FIVE_ROWS[1:]]
+    sha = write_golden(resume.setup.golden, rows)
+    write_retrieval_run(resume.setup.runs_dir, sha, rows=rows)
+    resume.generator()
+    with caplog.at_level("ERROR"):
+        assert resume.run() == 1
+    assert "different: golden_sha256." in caplog.text
+
+
+def test_a_changed_prompt_is_refused_by_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    stored = resume.partial_data()
+    stored["meta"]["settings"]["prompt_sha256"] = "0" * 64
+    resume.partial.write_text(json.dumps(stored), encoding="utf-8")
+    resume.generator()
+    with caplog.at_level("ERROR"):
+        assert resume.run() == 1
+    assert "different: prompt_sha256." in caplog.text
+
+
+def test_force_starts_over_from_the_first_question(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run("--top-k", "3")
+    resume.generator()
+
+    assert resume.run("--top-k", "2", "--force") == 0
+
+    assert resume.asked() == RESUME_IDS
+    run = load_gen_run(resume.run_file)
+    assert run.meta["sessions"] == 1
+    assert run.meta["retrieval"]["top_k"] == 2
+    assert not resume.partial.exists()
+
+
+def test_a_forced_run_that_fails_replaces_the_old_partial_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run("--top-k", "3")
+    resume.generator(fail_on="Invented question number 2?")
+
+    with caplog.at_level("ERROR"):
+        assert resume.run("--top-k", "2", "--force") == 1
+
+    assert resume.partial_ids() == ["q001"]
+    assert resume.partial_data()["meta"]["settings"]["top_k"] == 2
+    assert "run the command again without --force to resume" in caplog.text
+
+
+def test_a_failed_warm_up_leaves_the_partial_file_alone(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    before = resume.partial.read_bytes()
+    resume.generator(fail_warm_up=True)
+    assert resume.run("--force") == 1
+    assert resume.partial.read_bytes() == before
+
+
+def test_a_forced_rerun_that_fails_keeps_the_older_finished_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.generator()
+    resume.run()
+    finished = resume.run_file.read_bytes()
+    resume.generator(fail_on=THIRD)
+    with caplog.at_level("ERROR"):
+        assert resume.run("--force") == 1
+    assert resume.run_file.read_bytes() == finished
+    assert resume.partial_ids() == ["q001", "q002"]
+    assert "move the older occ_resume.json away" in caplog.text
+
+    caplog.clear()
+    with caplog.at_level("ERROR"):
+        assert resume.run() == 1  # the older run is not overwritten without --force
+    assert "already exists" in caplog.text
+    assert "unfinished newer run" in caplog.text
+
+    resume.run_file.unlink()  # moved away, as the message says
+    resume.generator()
+    assert resume.run() == 0
+    assert resume.asked() == ["q003", "q004", "q005"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "{not json",
+        '{"meta": {"name": "occ_resume", "partial": true}, "questions": []}',
+    ],
+)
+def test_an_unreadable_partial_file_is_refused_and_kept(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.setup.out_dir.mkdir(parents=True)
+    resume.partial.write_text(broken, encoding="utf-8")
+    model = resume.generator()
+    with caplog.at_level("ERROR"):
+        assert resume.run() == 1
+    assert "cannot be read as a partial run" in caplog.text
+    assert resume.partial.read_text(encoding="utf-8") == broken
+    assert model.calls == []
+    assert resume.run("--force") == 0
+
+
+def test_a_partial_file_with_a_repeated_answer_is_refused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    stored = resume.partial_data()
+    stored["questions"].append(stored["questions"][0])
+    resume.partial.write_text(json.dumps(stored), encoding="utf-8")
+    resume.generator()
+    with caplog.at_level("ERROR"):
+        assert resume.run() == 1
+    assert "repeated or unknown question ids" in caplog.text
+
+
+# --- the reasoning dump across sessions ----------------------------------------
+
+
+def test_the_reasoning_dump_survives_a_failure_and_gets_no_id_twice(
+    tmp_path: Path,
+) -> None:
+    resume = ResumeRun(tmp_path)
+    flags = ("--dump-reasoning", str(resume.dump_folder))
+
+    assert resume.run(*flags) == 1
+    assert dumped_ids(resume.dump) == ["q001", "q002"]
+
+    resume.generator()
+    assert resume.run(*flags) == 0
+    assert dumped_ids(resume.dump) == RESUME_IDS
+
+
+def test_a_dump_line_without_a_saved_answer_is_written_again_once(
+    tmp_path: Path,
+) -> None:
+    """A crash between the dump line and the partial save, then a cut-off line."""
+    resume = ResumeRun(tmp_path)
+    flags = ("--dump-reasoning", str(resume.dump_folder))
+    resume.run(*flags)
+    with resume.dump.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps({"id": "q003", "reasoning": "stale"}) + "\n")
+        handle.write('{"id": "q004", "reas')
+
+    resume.generator()
+    assert resume.run(*flags) == 0
+
+    assert dumped_ids(resume.dump) == RESUME_IDS
+    assert "stale" not in resume.dump.read_text(encoding="utf-8")
+
+
+def test_a_dump_line_with_a_unicode_line_separator_is_kept_whole(
+    tmp_path: Path,
+) -> None:
+    resume = ResumeRun(tmp_path)
+    flags = ("--dump-reasoning", str(resume.dump_folder))
+    separator = chr(0x2028)  # `str.splitlines` would cut the JSON line here
+    sentence = f"Invented first part.{separator}Invented second part."
+    resume.generator(raw=f"{sentence}\n\n{OCC_ANSWERABLE}", fail_on=THIRD)
+    resume.run(*flags)
+    # The failed run holds two lines; both are trimmed and kept on the resume.
+    resume.generator()
+    assert resume.run(*flags) == 0
+    assert dumped_ids(resume.dump) == RESUME_IDS
+    assert sentence in resume.dump.read_text(encoding="utf-8")
+
+
+def test_a_fresh_run_replaces_an_old_dump_file(tmp_path: Path) -> None:
+    resume = ResumeRun(tmp_path)
+    flags = ("--dump-reasoning", str(resume.dump_folder))
+    resume.run(*flags)
+    resume.generator()
+    assert resume.run(*flags, "--force") == 0
+    assert dumped_ids(resume.dump) == RESUME_IDS
+
+
+def test_a_resume_that_starts_dumping_late_says_what_is_missing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeRun(tmp_path)
+    resume.run()
+    resume.generator()
+    with caplog.at_level("WARNING"):
+        assert resume.run("--dump-reasoning", str(resume.dump_folder)) == 0
+    assert "only 0 of the 2 saved answers" in caplog.text
+    assert dumped_ids(resume.dump) == ["q003", "q004", "q005"]
