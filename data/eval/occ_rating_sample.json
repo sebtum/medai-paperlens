@@ -1,0 +1,85 @@
+{
+  "meta": {
+    "version": 1,
+    "note": "Ids and hashes only, no answer text. The questions come from the golden set, which is LLM-labelled (Claude), not human-verified. Picked before any judge saw a full-run answer.",
+    "runs": [
+      "occ_occ-rag-0.6b"
+    ],
+    "seed": 0,
+    "size": 12,
+    "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+    "allocation": {
+      "factual": 2,
+      "paraphrased": 2,
+      "cross_paper": 1,
+      "table": 1,
+      "multi_section": 2,
+      "off_corpus": 4
+    },
+    "per_run": {
+      "occ_occ-rag-0.6b": 12
+    }
+  },
+  "entries": [
+    {
+      "id": "q007",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q010",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q011",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "d67b4d565cde653bfe0c3ce066113d53a185572e4061e7f0cbf3af2fc00e1ad8"
+    },
+    {
+      "id": "q015",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "90d0beec46089407d19a93c06259609a49ed410f7ec09ed0231e5756ee042a1f"
+    },
+    {
+      "id": "q028",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q035",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q041",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "89ca74e4c292568fb0623e396b41f46771b1e0048960e1a099d17c873e4930e8"
+    },
+    {
+      "id": "q044",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q052",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q057",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q062",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "81fa8d19705d6b58f1aa041b1dc5f4694ea2f137e382e16484470cb45bedc7b9"
+    },
+    {
+      "id": "q064",
+      "run": "occ_occ-rag-0.6b",
+      "answer_sha256": "e9fd0c362abef523d3085384cdc2b22556933b628ece2b49a3e5aec3d57ee96a"
+    }
+  ]
+}
