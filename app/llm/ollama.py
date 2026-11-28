@@ -9,6 +9,9 @@ import httpx
 from langsmith import traceable
 
 from app.llm.base import T, join_chunks
+from app.workflow.occ_format import OCC_NUM_PREDICT, is_occ_model
+
+DEFAULT_OLLAMA_MODEL = "qwen3:0.6b"
 
 # Context window sent on every call (Phase 8 plan U5: full-text chunks make prompts
 # longer than Ollama's default). The same value must go into warmup, or Ollama reloads
@@ -23,11 +26,13 @@ class OllamaClient:
         model: str,
         think: bool | None = None,
         num_ctx: int | None = None,
+        num_predict: int | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._think = think
         self._num_ctx = num_ctx
+        self._num_predict = num_predict
         self._http: httpx.AsyncClient | None = None
 
     @property
@@ -50,11 +55,15 @@ class OllamaClient:
             await self._http.aclose()
             self._http = None
 
-    def _options(self, overrides: dict[str, Any]) -> dict[str, Any]:
+    def _load_options(self) -> dict[str, Any]:
+        """Options that decide how the model is loaded; warmup sends only these."""
+        return {} if self._num_ctx is None else {"num_ctx": self._num_ctx}
+
+    def _call_options(self, overrides: dict[str, Any]) -> dict[str, Any]:
         """Client-level options, overridden by explicit per-call kwargs."""
-        base: dict[str, Any] = {}
-        if self._num_ctx is not None:
-            base["num_ctx"] = self._num_ctx
+        base = self._load_options()
+        if self._num_predict is not None:
+            base["num_predict"] = self._num_predict
         return {**base, **overrides}
 
     def _build_request(
@@ -67,7 +76,7 @@ class OllamaClient:
         payload: dict[str, Any] = {
             "model": self._model,
             "stream": stream,
-            "options": self._options(options),
+            "options": self._call_options(options),
         }
         if isinstance(prompt, str):
             path = "/api/generate"
@@ -129,7 +138,7 @@ class OllamaClient:
                     "prompt": "",
                     "stream": False,
                     "keep_alive": -1,
-                    "options": self._options({}),
+                    "options": self._load_options(),
                 },
                 timeout=300.0,
             )
@@ -162,9 +171,18 @@ class OllamaClient:
         )
 
 
-def make_ollama_client() -> OllamaClient:
+def make_ollama_client(model: str | None = None) -> OllamaClient:
+    """A client for `model` (default: `OLLAMA_MODEL`), set up for that model.
+
+    An OCC-RAG model gets its output cap on every generate and stream call and no
+    `think` field. Every other model gets `OLLAMA_THINK` and no cap.
+    """
     base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
-    model = os.environ.get("OLLAMA_MODEL", "qwen3:0.6b")
-    think = os.environ.get("OLLAMA_THINK", "false").strip().lower() == "true"
+    model = model or os.environ.get("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
     num_ctx = int(os.environ.get("OLLAMA_NUM_CTX") or DEFAULT_NUM_CTX)
+    if is_occ_model(model):
+        return OllamaClient(
+            base_url, model, num_ctx=num_ctx, num_predict=OCC_NUM_PREDICT
+        )
+    think = os.environ.get("OLLAMA_THINK", "false").strip().lower() == "true"
     return OllamaClient(base_url, model, think=think, num_ctx=num_ctx)

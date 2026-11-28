@@ -156,6 +156,88 @@ async def test_ollama_without_num_ctx_sends_no_num_ctx():
     assert "num_ctx" not in seen["payload"]["options"]
 
 
+OCC_MODEL = "hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M"
+
+
+def _made_client(monkeypatch, model: str | None, handler) -> OllamaClient:
+    """A client from `make_ollama_client`, answering through `handler`."""
+    for name in ("OLLAMA_MODEL", "OLLAMA_NUM_CTX", "OLLAMA_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OLLAMA_THINK", "true")
+    client = make_ollama_client(model)
+    client._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client
+
+
+def _recording_handler(payloads: list[dict]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        if payloads[-1]["stream"]:
+            return httpx.Response(200, content=_ndjson({"response": "x"}))
+        return httpx.Response(200, json={"response": "x"})
+
+    return handler
+
+
+async def test_occ_client_sends_the_output_cap_and_no_think(monkeypatch):
+    payloads: list[dict] = []
+    client = _made_client(monkeypatch, OCC_MODEL, _recording_handler(payloads))
+
+    assert [t async for t in client.stream("hi")] == ["x"]
+    await client.generate("hi")
+
+    assert len(payloads) == 2
+    for payload in payloads:
+        assert payload["model"] == OCC_MODEL
+        assert payload["prompt"] == "hi"
+        assert payload["options"] == {"num_ctx": 8192, "num_predict": 1536}
+        assert "think" not in payload
+
+
+async def test_occ_warmup_loads_with_num_ctx_only(monkeypatch):
+    payloads: list[dict] = []
+    client = _made_client(monkeypatch, OCC_MODEL, _recording_handler(payloads))
+
+    await client.warmup()
+
+    assert payloads[0]["options"] == {"num_ctx": 8192}
+    assert payloads[0]["keep_alive"] == -1
+    assert "think" not in payloads[0]
+
+
+async def test_explicit_kwarg_overrides_the_output_cap(monkeypatch):
+    payloads: list[dict] = []
+    client = _made_client(monkeypatch, OCC_MODEL, _recording_handler(payloads))
+
+    await client.generate("hi", num_predict=10)
+
+    assert payloads[0]["options"] == {"num_ctx": 8192, "num_predict": 10}
+
+
+async def test_non_occ_client_sends_think_and_no_output_cap(monkeypatch):
+    payloads: list[dict] = []
+    client = _made_client(monkeypatch, None, _recording_handler(payloads))
+
+    _ = [t async for t in client.stream("hi")]
+
+    assert payloads[0]["model"] == "qwen3:0.6b"
+    assert payloads[0]["think"] is True
+    assert payloads[0]["options"] == {"num_ctx": 8192}
+
+
+@pytest.mark.parametrize(
+    ("loaded", "warm"),
+    [([OCC_MODEL], True), (["qwen3:0.6b"], False), ([], False)],
+)
+async def test_is_model_warm_matches_the_hf_model_name(monkeypatch, loaded, warm):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"models": [{"name": n} for n in loaded]})
+
+    client = _made_client(monkeypatch, OCC_MODEL, handler)
+
+    assert await client.is_model_warm() is warm
+
+
 def test_make_ollama_client_reads_num_ctx(monkeypatch):
     monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
     assert make_ollama_client()._num_ctx == 8192

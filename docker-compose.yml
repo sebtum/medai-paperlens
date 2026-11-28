@@ -24,12 +24,17 @@ services:
     entrypoint: ["/bin/sh", "/scripts/start_ollama.sh"]
     environment:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:0.6b}
+      OLLAMA_ANSWER_MODEL: ${OLLAMA_ANSWER_MODEL:-hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M}
+      # llama.cpp prompt cache in MiB; 0 = off (prompts never repeat, it only fills memory).
+      LLAMA_ARG_CACHE_RAM: ${LLAMA_ARG_CACHE_RAM:-0}
     healthcheck:
-      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1"]
+      # Healthy only once both models are present, so the API's warm-up finds them.
+      test: ["CMD-SHELL", "ollama show \"$$OLLAMA_MODEL\" > /dev/null 2>&1 && ollama show \"$$OLLAMA_ANSWER_MODEL\" > /dev/null 2>&1"]
       interval: 15s
       timeout: 10s
       retries: 20
-      start_period: 60s
+      # Failed checks do not count in this window: room for a slow first download.
+      start_period: 60m
     restart: unless-stopped
 
   ingest:
@@ -59,6 +64,8 @@ services:
     environment:
       QDRANT_URL: http://qdrant:6333
       OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:0.6b}
+      OLLAMA_ANSWER_MODEL: ${OLLAMA_ANSWER_MODEL:-hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
       # Unset = MiniLM (ADR-0026). Set to empty or "none" = reranking off (the step

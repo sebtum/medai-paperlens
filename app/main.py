@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import dotenv
 from fastapi import FastAPI, Request
@@ -10,7 +10,7 @@ from app.api.routes.health import router as health_router
 from app.api.routes.model import router as model_router
 from app.api.routes.query import router as query_router
 from app.core.exceptions import UnsafeQueryError
-from app.llm.factory import make_llm_provider
+from app.llm.factory import make_answer_llm_provider, make_llm_provider
 from app.retrieval.client import get_async_client
 from app.retrieval.consistency import embedding_model_mismatch
 from app.retrieval.embedding import get_model_name
@@ -25,9 +25,16 @@ async def lifespan(app: FastAPI):
     mismatch = await embedding_model_mismatch(get_async_client(), get_model_name())
     if mismatch:
         logger.warning("Embedding model mismatch: %s", mismatch)
-    async with make_llm_provider() as llm:
+    async with AsyncExitStack() as clients:
+        llm = make_llm_provider()
+        answer_llm = make_answer_llm_provider(llm)
+        # One model for both steps is one object: open and warm it only once.
+        providers = [llm] if answer_llm is llm else [llm, answer_llm]
+        for provider in providers:
+            await clients.enter_async_context(provider)
         app.state.llm = llm
-        app.state.warmup_task = asyncio.create_task(llm.warmup())
+        app.state.answer_llm = answer_llm
+        app.state.warmup_task = asyncio.gather(*(p.warmup() for p in providers))
         yield
 
 
