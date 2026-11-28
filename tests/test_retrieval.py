@@ -27,7 +27,7 @@ from qdrant_client.models import (
 )
 
 from app.evaluation.metrics import RankedHit
-from app.llm.factory import get_llm_provider
+from app.llm.factory import get_answer_llm_provider, get_llm_provider
 from app.main import app
 from app.models.query import DEFAULT_SCORE_THRESHOLD, QueryRequest
 from app.retrieval.client import get_async_client
@@ -72,7 +72,8 @@ def mock_model() -> MagicMock:
 
 @pytest.fixture
 def fake_llm() -> FakeLlm:
-    return FakeLlm(answer="Mocked answer.")
+    # The marker makes it a grounded answer under the citation rule.
+    return FakeLlm(answer="Mocked answer [1].")
 
 
 @pytest.fixture
@@ -85,6 +86,7 @@ async def http_client(
     app.dependency_overrides[get_async_client] = lambda: async_qdrant
     app.dependency_overrides[get_embedding_provider] = lambda: mock_provider
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
+    app.dependency_overrides[get_answer_llm_provider] = lambda: fake_llm
     app.dependency_overrides[get_reranker] = lambda: None
 
     async with (

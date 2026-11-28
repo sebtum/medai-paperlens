@@ -10,7 +10,8 @@ sentence? It runs a natural language inference (NLI) model, which reads a premis
 chunk) and a hypothesis (the sentence) and says "entailment" (the premise implies it),
 "neutral" or "contradiction". The model loads on first use, never at import, and a
 failure to load or to predict surfaces as `SupportCheckError` so the caller can fall
-back. The app never fails a request on it.
+back. Only the generation eval uses it: the app did not adopt the support check, so
+its grounding verdict is the citation rule's.
 """
 
 import asyncio
@@ -36,9 +37,11 @@ NOT_COVERED_SENTENCE = "The provided papers do not cover this question."
 CitationStatus = Literal[
     "ok", "not_covered", "no_markers", "bad_marker", "uncited_paragraph"
 ]
-# ... and every value of the `grounding` debug field. The rest are set elsewhere:
-# `no_evidence` (no citations, no LLM call), `unsupported` (support check, only if
-# adopted) and `error` (generation failed).
+# ... and every value of the `grounding` debug field, as listed in
+# contracts/query-stream-events.json. The rest are set elsewhere: `refused` (unsafe
+# question), `no_evidence` (no citations, no LLM call), `truncated` (OCC did not finish
+# its answer) and `error` (generation, the workflow or this check failed).
+# `unsupported` belongs to the support check, which the app does not use.
 GroundingStatus = Literal[
     "ok",
     "not_covered",
@@ -46,8 +49,10 @@ GroundingStatus = Literal[
     "bad_marker",
     "uncited_paragraph",
     "no_evidence",
+    "truncated",
     "unsupported",
     "error",
+    "refused",
 ]
 CITATION_STATUSES: tuple[str, ...] = get_args(CitationStatus)
 GROUNDING_STATUSES: tuple[str, ...] = get_args(GroundingStatus)

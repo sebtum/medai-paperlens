@@ -26,7 +26,14 @@ def build_workflow(
     llm: LlmProvider,
     reranker: Reranker | None,
     safety: SafetyClassifier | None = None,
+    *,
+    answer_llm: LlmProvider | None = None,
 ):
+    """Compile the workflow.
+
+    `llm` rewrites the query. `answer_llm` writes the answer; without one, `llm` does
+    both.
+    """
     graph: StateGraph = StateGraph(WorkflowState)
 
     # No classifier given: the phrase list alone (source "phrases").
@@ -34,7 +41,7 @@ def build_workflow(
     graph.add_node("rewrite", make_rewrite_node(llm))
     graph.add_node("retrieve", make_retrieve_node(client, provider))
     graph.add_node("rerank", make_rerank_node(reranker))
-    graph.add_node("generate", make_generate_node(llm))
+    graph.add_node("generate", make_generate_node(answer_llm or llm))
     graph.add_node("validate", validate_node)
 
     graph.add_edge(START, "classify")

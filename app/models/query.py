@@ -58,6 +58,12 @@ class CitationsEvent(BaseModel):
     confidence: float
 
 
+class ReasoningEvent(BaseModel):
+    """A piece of an OCC answer model's reasoning, sent before the first token."""
+
+    text: str
+
+
 class TokenEvent(BaseModel):
     text: str
 

@@ -53,8 +53,10 @@ def test_citation_statuses_are_part_of_the_grounding_values() -> None:
     assert set(CITATION_STATUSES) < set(GROUNDING_STATUSES)
     assert set(GROUNDING_STATUSES) - set(CITATION_STATUSES) == {
         "no_evidence",
+        "truncated",
         "unsupported",
         "error",
+        "refused",
     }
 
 
