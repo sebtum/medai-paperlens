@@ -2,13 +2,14 @@
 
 Run as a module:  python -m scripts.eval_generation COMMAND
 with COMMAND one of generate, judge, compare, agreement, stability, sample,
-rate-sheet, rate-import.
+rate-sheet, rate-import, support.
 
 Only argument parsing, `.env` loading (like scripts/eval_retrieval.py) and printing
 live here. The logic is in `app/evaluation/generation.py` (generate) and
-`app/evaluation/judge.py` (judge, compare, agreement, stability) and
-`app/evaluation/agreement.py` (sample, rate-sheet, rate-import). To add a subcommand:
-write a `_add_<name>(sub)` function, call it from `build_parser`, and add a branch to
+`app/evaluation/judge.py` (judge, compare, agreement, stability),
+`app/evaluation/agreement.py` (sample, rate-sheet, rate-import) and
+`app/evaluation/support_eval.py` (support). To add a subcommand: write a
+`_add_<name>(sub)` function, call it from `build_parser`, and add a branch to
 `_dispatch`. Exit code 1 on any failure; the full message goes to the log.
 """
 
@@ -69,7 +70,15 @@ from app.evaluation.runner import (
     DEFAULT_RUNS_DIR,
     EVAL_ERRORS,
 )
+from app.evaluation.support_eval import (
+    DEFAULT_RATINGS_PATHS,
+    SupportOptions,
+    SupportServices,
+    render_support,
+    support_command,
+)
 from app.workflow.generate import DEFAULT_EVIDENCE_BUDGET_TOKENS
+from app.workflow.grounding import SupportCheckError
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +86,7 @@ CLI_ERRORS: tuple[type[Exception], ...] = (
     *EVAL_ERRORS,
     GenRunFormatError,
     JudgementsFormatError,
+    SupportCheckError,
 )
 
 
@@ -353,6 +363,36 @@ def _add_rate_import(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
 
 
+def _add_support(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    support = sub.add_parser(
+        "support",
+        help="Measure the NLI support check against the judge and Claude's ratings.",
+    )
+    support.add_argument(
+        "--run",
+        required=True,
+        action="append",
+        help="Judged generation run name; repeat for several runs in one report.",
+    )
+    support.add_argument(
+        "--questions",
+        help="Comma-separated question ids (a timing trial); default: all.",
+    )
+    support.add_argument(
+        "--ratings",
+        nargs="+",
+        default=[str(p) for p in DEFAULT_RATINGS_PATHS],
+        help="Claude's ratings files (default: %(default)s).",
+    )
+    support.add_argument(
+        "--note",
+        default="",
+        help="Text about the conditions of the run, copied into the report.",
+    )
+    _add_judge_paths(support)
+    _add_out(support)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.eval_generation",
@@ -367,6 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sample(sub)
     _add_rate_sheet(sub)
     _add_rate_import(sub)
+    _add_support(sub)
     return parser
 
 
@@ -395,6 +436,7 @@ def _dispatch(
     args: argparse.Namespace,
     services: GenerationServices,
     judge_services: JudgeServices | None = None,
+    support_services: SupportServices | None = None,
 ) -> list[str]:
     """Run the chosen command; returns the lines to print."""
     if args.command == "generate":
@@ -493,6 +535,23 @@ def _dispatch(
         return rate_import_command(
             Path(args.raw), Path(args.key), Path(args.out), force=args.force
         )
+    if args.command == "support":
+        support = asyncio.run(
+            support_command(
+                SupportOptions(
+                    runs=tuple(args.run),
+                    questions=_question_ids(args.questions),
+                    golden_path=Path(args.golden),
+                    gen_runs_dir=Path(args.gen_runs_dir),
+                    judgements_dir=Path(args.judgements_dir),
+                    judge_model=args.judge_model,
+                    ratings_paths=tuple(Path(p) for p in args.ratings),
+                    note=args.note,
+                ),
+                support_services or SupportServices(),
+            )
+        )
+        return _report_lines(render_support(support), args.out)
     raise AssertionError(f"unhandled command {args.command!r}")
 
 
@@ -501,6 +560,7 @@ def main(
     *,
     services: GenerationServices | None = None,
     judge_services: JudgeServices | None = None,
+    support_services: SupportServices | None = None,
     load_env: Callable[[], object] = dotenv.load_dotenv,
 ) -> int:
     """CLI entry point; returns the process exit code. Collaborators are injectable."""
@@ -508,7 +568,12 @@ def main(
     load_env()  # `.env` is read like the API and the other scripts do
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
     try:
-        lines = _dispatch(args, services or GenerationServices(), judge_services)
+        lines = _dispatch(
+            args,
+            services or GenerationServices(),
+            judge_services,
+            support_services,
+        )
     except CLI_ERRORS as exc:
         logger.error("%s", exc)
         return 1
