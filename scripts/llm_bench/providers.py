@@ -1,4 +1,4 @@
-"""LLM provider construction for benchmark/eval scripts.
+"""LLM provider construction for the benchmark script.
 
 GeminiClient itself now lives in app/llm/gemini.py (ADR-0016: Gemini is an
 opt-in *application* provider, not benchmark-only). BenchGeminiClient here

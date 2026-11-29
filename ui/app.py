@@ -3,10 +3,11 @@ import json
 import os
 import time
 from collections.abc import Iterable, Iterator
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 import httpx
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 API_BASE_URL: str = os.environ.get("API_BASE_URL", "http://localhost:8000")
 QUERY_ENDPOINT: str = f"{API_BASE_URL}/query"
@@ -18,6 +19,9 @@ REQUEST_TIMEOUT: float = 300.0
 _ERR_CONNECT = "connect_error"
 _ERR_TIMEOUT = "timeout"
 _ERR_HTTP = "http_error"
+
+_REASONING_LABEL = "Reasoning"
+_NOT_COVERED_NOTE = "The papers do not cover this question."
 
 
 class CitationData(TypedDict):
@@ -45,6 +49,9 @@ class ModelStatus(TypedDict):
     warm: bool
     model: str
     estimated_warmup_seconds: int | None
+    # Optional: absent when the backend has no separate answer model to report.
+    answer_model: NotRequired[str]
+    answer_model_warm: NotRequired[bool]
 
 
 async def check_backend_health() -> bool:
@@ -155,18 +162,36 @@ _STEP_LABELS: dict[str, str] = {
 }
 
 
+def _reasoning_slot(parent: DeltaGenerator) -> DeltaGenerator:
+    """Put the collapsed "Reasoning" box into ``parent``; return its text slot.
+
+    Write to the slot with ``.text()`` only: the reasoning is untrusted model
+    output that quotes paper text, so it gets no markdown or HTML.
+    """
+    return parent.expander(_REASONING_LABEL, expanded=False).empty()
+
+
 def run_streamed_query(
     question: str, score_threshold: float
-) -> tuple[QueryResult | None, str | None]:
-    """Render the live stream (steps, citations, tokens); return the final result."""
+) -> tuple[QueryResult | None, str | None, str]:
+    """Render the live stream; return the final result, error code and reasoning.
+
+    The live reasoning and answer are removed when the stream ends: the caller
+    renders them again from the ``final`` event, which is authoritative.
+    """
     result: QueryResult | None = None
     error: str | None = None
     lines: list[str] = []
     text = ""
-    with st.status("Querying…", expanded=True) as status:
+    reasoning = ""
+    reasoning_text: DeltaGenerator | None = None
+    status = st.status("Querying…", expanded=True)
+    # Outside the status box: Streamlit forbids an expander inside an expander.
+    reasoning_box = st.empty()
+    answer_box = st.empty()
+    with status:
         steps_box = st.empty()
         citations_box = st.empty()
-        answer_box = st.empty()
         for event, payload in stream_query_api(question, score_threshold):
             if event == "step_start":
                 label = _STEP_LABELS.get(payload["node"], payload["node"])
@@ -183,6 +208,11 @@ def run_streamed_query(
                     if found
                     else "No passages found."
                 )
+            elif event == "reasoning":
+                reasoning += payload["text"]
+                if reasoning_text is None:
+                    reasoning_text = _reasoning_slot(reasoning_box)
+                reasoning_text.text(reasoning)
             elif event == "token":
                 text += payload["text"]
                 answer_box.markdown(text)
@@ -197,15 +227,41 @@ def run_streamed_query(
             state="complete" if error is None else "error",
             expanded=False,
         )
-    return result, error
+    reasoning_box.empty()
+    answer_box.empty()
+    return result, error, reasoning
+
+
+def pending_model(model_status: ModelStatus) -> str:
+    """Name of the model a not-warm backend is waiting for.
+
+    ``warm`` covers both models. If the answer model is not reported as cold, the
+    model that is not ready is ``model``.
+    """
+    if model_status.get("answer_model_warm") is False:
+        return model_status.get("answer_model") or model_status["model"]
+    return model_status["model"]
+
+
+def loading_text(model_status: ModelStatus) -> str:
+    est = model_status["estimated_warmup_seconds"]
+    est_text = f" (~{est // 60} min)" if est is not None else ""
+    return f"Model '{pending_model(model_status)}' is loading{est_text}"
+
+
+def model_caption(model_status: ModelStatus) -> str:
+    """Name the model, or both models when the answer model differs."""
+    model = model_status["model"]
+    answer_model = model_status.get("answer_model")
+    if answer_model and answer_model != model:
+        return f"Rewrite model: `{model}`, answer model: `{answer_model}`"
+    return f"Model: `{model}`"
 
 
 def _build_spinner_text(model_status: ModelStatus | None) -> str:
     if model_status is None or model_status["warm"]:
         return "Querying…"
-    est = model_status["estimated_warmup_seconds"]
-    est_text = f" (~{est // 60} min)" if est is not None else ""
-    return f"Model '{model_status['model']}' is loading{est_text} — please wait…"
+    return f"{loading_text(model_status)} — please wait…"
 
 
 @st.cache_data(ttl=10)
@@ -260,12 +316,32 @@ def render_citations(citations: list[CitationData]) -> None:
         render_citation_card(citation, i)
 
 
-def render_answer_section(result: QueryResult) -> None:
+def grounding_badge(
+    result: QueryResult,
+) -> tuple[Literal["success", "info", "warning"], str]:
+    """Kind and text of the note above the answer.
+
+    A "not covered" answer is a correct outcome, so it gets a neutral note.
+    """
     if result["grounded"]:
-        st.success("Grounded")
-    else:
-        st.warning("Not grounded")
+        return "success", "Grounded"
+    if result["debug"].get("grounding") == "not_covered":
+        return "info", _NOT_COVERED_NOTE
+    return "warning", "Not grounded"
+
+
+def render_reasoning(reasoning: str) -> None:
+    """Collapsed box with the model's reasoning; nothing when there is none."""
+    if reasoning:
+        _reasoning_slot(st.empty()).text(reasoning)
+
+
+def render_answer_section(result: QueryResult, reasoning: str = "") -> None:
+    kind, note = grounding_badge(result)
+    show_note = {"success": st.success, "info": st.info, "warning": st.warning}[kind]
+    show_note(note)
     render_confidence_indicator(result["confidence"])
+    render_reasoning(reasoning)
     st.subheader("Answer")
     st.write(result["answer"])
 
@@ -308,18 +384,13 @@ def _chat_zone() -> None:
     if not status["warm"]:
         if was_warm:
             st.rerun()
-        est = status["estimated_warmup_seconds"]
-        est_text = f" (~{est // 60} min)" if est is not None else ""
-        st.info(
-            f"Model '{status['model']}' is loading{est_text}."
-            " Chat will be available when ready."
-        )
+        st.info(f"{loading_text(status)}. Chat will be available when ready.")
         return
 
     # Model is warm — stop polling (a timer rerun would interrupt the stream)
     if not was_warm:
         st.rerun()
-    st.caption(f"Model: `{status['model']}`")
+    st.caption(model_caption(status))
     with st.form("query_form"):
         question = st.text_area(
             "Research question",
@@ -342,10 +413,12 @@ def _chat_zone() -> None:
     if submitted and question.strip():
         st.session_state["result"] = None
         st.session_state["error"] = None
+        st.session_state["reasoning"] = ""
         start = time.monotonic()
-        result, error = run_streamed_query(question.strip(), score_threshold)
+        result, error, reasoning = run_streamed_query(question.strip(), score_threshold)
         st.session_state["result"] = result
         st.session_state["error"] = error
+        st.session_state["reasoning"] = reasoning if error is None else ""
         st.session_state["elapsed"] = time.monotonic() - start
     elif submitted:
         st.warning("Please enter a research question.")
@@ -360,7 +433,7 @@ def _chat_zone() -> None:
         if result["debug"].get("route") == "unsafe_medical_advice":
             render_refusal(result)
         else:
-            render_answer_section(result)
+            render_answer_section(result, st.session_state.get("reasoning", ""))
             render_citations(result["citations"])
 
     if elapsed is not None and error != _ERR_CONNECT:

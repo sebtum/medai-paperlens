@@ -67,6 +67,11 @@ python_version = "3.14"
 ignore_missing_imports = true
 strict = false
 
+[tool.ruff]
+# Scratch scripts kept as evidence for the Phase 11 experiments report: committed as they
+# ran, not app code, so they are not linted.
+extend-exclude = ["docs/phases/11-generation-safety-eval/experiment-scripts"]
+
 [tool.ruff.lint]
 select = [
     "E",    # pycodestyle errors — PEP 8 style violations

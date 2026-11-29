@@ -1,8 +1,14 @@
 import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1.element_tree import Block, Node
 
 from ui.app import (
     CitationData,
@@ -15,7 +21,11 @@ from ui.app import (
     citation_label,
     citation_summary,
     confidence_text,
+    grounding_badge,
+    loading_text,
+    model_caption,
     parse_sse_lines,
+    pending_model,
     stream_query_api,
 )
 
@@ -321,3 +331,401 @@ def test_confidence_text_is_not_presented_as_calibrated() -> None:
     assert "similarity" in text
     assert "not calibrated" in text
     assert "Confidence" not in text
+
+
+# --- model status with a separate answer model ---
+
+_ANSWER_MODEL = "hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M"
+
+
+def _two_model_status(*, warm: bool, answer_model_warm: bool) -> ModelStatus:
+    return {
+        "warm": warm,
+        "model": "qwen3:0.6b",
+        "estimated_warmup_seconds": None if warm else 120,
+        "answer_model": _ANSWER_MODEL,
+        "answer_model_warm": answer_model_warm,
+    }
+
+
+def test_pending_model_names_the_cold_answer_model() -> None:
+    status = _two_model_status(warm=False, answer_model_warm=False)
+    assert pending_model(status) == _ANSWER_MODEL
+    assert loading_text(status) == f"Model '{_ANSWER_MODEL}' is loading (~2 min)"
+    assert _ANSWER_MODEL in _build_spinner_text(status)
+    assert "qwen3:0.6b" not in _build_spinner_text(status)
+
+
+def test_pending_model_names_the_rewrite_model_when_only_it_is_cold() -> None:
+    status = _two_model_status(warm=False, answer_model_warm=True)
+    assert pending_model(status) == "qwen3:0.6b"
+    assert _ANSWER_MODEL not in _build_spinner_text(status)
+
+
+def test_pending_model_without_answer_model_fields_names_model() -> None:
+    assert pending_model(_COLD_STATUS) == "qwen3.5:4b"
+
+
+def test_model_caption_shows_a_differing_answer_model() -> None:
+    caption = model_caption(_two_model_status(warm=True, answer_model_warm=True))
+    assert "`qwen3:0.6b`" in caption
+    assert f"`{_ANSWER_MODEL}`" in caption
+
+
+def test_model_caption_with_one_model() -> None:
+    same: ModelStatus = {**_WARM_STATUS, "answer_model": "qwen3.5:4b"}
+    assert model_caption(same) == "Model: `qwen3.5:4b`"
+    assert model_caption(_WARM_STATUS) == "Model: `qwen3.5:4b`"
+
+
+# --- grounding badge ---
+
+_NOT_COVERED_NOTE = "The papers do not cover this question."
+
+
+def test_grounding_badge_not_covered_is_a_neutral_note() -> None:
+    result: QueryResult = {
+        **_VALID_RESULT,
+        "grounded": False,
+        "debug": {"route": "retrieval", "grounding": "not_covered"},
+    }
+    assert grounding_badge(result) == ("info", _NOT_COVERED_NOTE)
+
+
+@pytest.mark.parametrize(
+    "grounding",
+    [
+        "no_markers",
+        "bad_marker",
+        "uncited_paragraph",
+        "no_evidence",
+        "truncated",
+        "unsupported",
+        "error",
+    ],
+)
+def test_grounding_badge_other_failures_keep_the_warning(grounding: str) -> None:
+    result: QueryResult = {
+        **_VALID_RESULT,
+        "grounded": False,
+        "debug": {"route": "retrieval", "grounding": grounding},
+    }
+    assert grounding_badge(result) == ("warning", "Not grounded")
+
+
+def test_grounding_badge_without_grounding_key() -> None:
+    not_grounded: QueryResult = {**_VALID_RESULT, "grounded": False}
+    assert grounding_badge(not_grounded) == ("warning", "Not grounded")
+    assert grounding_badge(_VALID_RESULT) == ("success", "Grounded")
+
+
+# --- the real page (AppTest) against a faked HTTP backend ---
+
+_APP_PATH = str(Path(__file__).resolve().parents[1] / "ui" / "app.py")
+
+# Invented text; the markup checks that it is shown as written, not interpreted.
+_REASONING_CHUNKS = [
+    "Invented thought one. ",
+    "Source 1 looks <b>useful</b>.\n\n",
+    "**Checked** [here](http://example.invalid) # done",
+]
+_REASONING = "".join(_REASONING_CHUNKS)
+
+
+class _FakeBackend:
+    def __init__(self) -> None:
+        self.status: ModelStatus = _WARM_STATUS
+        # One entry per expected ``POST /query/stream`` call, used in order.
+        self.streams: list[httpx.Response] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        if request.url.path == "/model/status":
+            return httpx.Response(200, json=self.status)
+        assert request.url.path == "/query/stream"
+        return self.streams.pop(0)
+
+
+@pytest.fixture
+def backend(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeBackend]:
+    fake = _FakeBackend()
+    transport = httpx.MockTransport(fake.handle)
+    client_class, async_client_class = httpx.Client, httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: client_class(**{**kwargs, "transport": transport}),
+    )
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: async_client_class(**{**kwargs, "transport": transport}),
+    )
+    st.cache_data.clear()
+    yield fake
+    st.cache_data.clear()
+
+
+def _frames(*events: tuple[str, dict[str, Any]]) -> bytes:
+    return "".join(
+        f"event: {event}\ndata: {json.dumps(data)}\n\n" for event, data in events
+    ).encode()
+
+
+def _sse_response(*events: tuple[str, dict[str, Any]]) -> httpx.Response:
+    return httpx.Response(200, content=_frames(*events))
+
+
+def _cut_response(
+    failure: Exception, *events: tuple[str, dict[str, Any]]
+) -> httpx.Response:
+    """A stream that delivers ``events`` and then raises ``failure``."""
+
+    def body() -> Iterator[bytes]:
+        yield _frames(*events)
+        raise failure
+
+    return httpx.Response(200, content=body())
+
+
+def _final(
+    answer: str, *, grounded: bool = True, **debug: Any
+) -> tuple[str, dict[str, Any]]:
+    return "final", {
+        "answer": answer,
+        "citations": [],
+        "confidence": 0.8,
+        "grounded": grounded,
+        "debug": {"route": "retrieval", **debug},
+    }
+
+
+def _answered_stream(answer: str, reasoning: list[str] | None = None) -> httpx.Response:
+    return _sse_response(
+        ("step_start", {"node": "generate"}),
+        *[("reasoning", {"text": chunk}) for chunk in reasoning or []],
+        ("token", {"text": "Streamed draft "}),
+        ("token", {"text": "wording."}),
+        ("step_end", {"node": "generate", "elapsed_ms": 1200}),
+        _final(answer, grounding="ok"),
+    )
+
+
+def _open_page(*, model_warm: bool = True) -> AppTest:
+    page = AppTest.from_file(_APP_PATH, default_timeout=60)
+    page.session_state["model_warm"] = model_warm
+    return page.run()
+
+
+def _ask(page: AppTest) -> AppTest:
+    page.text_area[0].input("What beam size does Gaze2Report use?")
+    page.button[0].click()
+    return page.run()
+
+
+def _reasoning_boxes(page: AppTest) -> list[Any]:
+    return [box for box in page.expander if box.label == "Reasoning"]
+
+
+def _in_page_order(node: Node) -> Iterator[Node]:
+    yield node
+    if isinstance(node, Block):
+        for index in sorted(node.children):
+            yield from _in_page_order(node.children[index])
+
+
+def _position(page: AppTest, element: Node) -> int:
+    return next(
+        i for i, node in enumerate(_in_page_order(page.main)) if node is element
+    )
+
+
+def _markdown_with(page: AppTest, text: str) -> list[Any]:
+    return [element for element in page.markdown if text in element.value]
+
+
+def test_page_shows_reasoning_collapsed_above_the_final_answer(
+    backend: _FakeBackend,
+) -> None:
+    backend.streams = [
+        _answered_stream("The beam width is three. [1]", _REASONING_CHUNKS)
+    ]
+    page = _ask(_open_page())
+
+    assert not page.exception
+    [box] = _reasoning_boxes(page)
+    assert box.proto.expanded is False
+    assert [element.value for element in box.text] == [_REASONING]
+    assert all(not status.expander for status in page.status)
+    [answer] = _markdown_with(page, "The beam width is three.")
+    assert answer.value == "The beam width is three. [1]"
+    assert _position(page, box) < _position(page, answer)
+    # ``final`` is authoritative: the streamed draft is gone.
+    assert not _markdown_with(page, "Streamed draft")
+    # The reasoning is plain text only, never markdown or HTML.
+    assert not _markdown_with(page, "Invented thought")
+
+
+def test_page_fills_the_reasoning_box_while_the_answer_is_generated(
+    backend: _FakeBackend,
+) -> None:
+    # An error the client does not handle stops the script mid-stream, which
+    # leaves the page as it looks during generation.
+    backend.streams = [
+        _cut_response(
+            RuntimeError("stop mid-stream"),
+            ("step_start", {"node": "generate"}),
+            *[("reasoning", {"text": chunk}) for chunk in _REASONING_CHUNKS],
+            ("token", {"text": "Partial answer"}),
+        )
+    ]
+    page = _ask(_open_page())
+
+    # Only the planted error: no "expanders may not be nested" from Streamlit.
+    assert [error.message for error in page.exception] == ["stop mid-stream"]
+    [box] = _reasoning_boxes(page)
+    assert box.proto.expanded is False
+    assert [element.value for element in box.text] == [_REASONING]
+    [status] = page.status
+    assert not status.expander
+    assert not [e for e in status.markdown if "Partial answer" in e.value]
+    [partial] = _markdown_with(page, "Partial answer")
+    assert _position(page, status) < _position(page, box) < _position(page, partial)
+
+
+def test_page_without_reasoning_events_has_no_reasoning_box(
+    backend: _FakeBackend,
+) -> None:
+    backend.streams = [_answered_stream("Plain answer. [1]")]
+    page = _ask(_open_page())
+
+    assert not page.exception
+    assert _markdown_with(page, "Plain answer. [1]")
+    assert not _reasoning_boxes(page)
+
+
+def test_page_keeps_the_reasoning_after_a_rerun(backend: _FakeBackend) -> None:
+    backend.streams = [_answered_stream("Answer. [1]", _REASONING_CHUNKS)]
+    page = _ask(_open_page()).run()
+
+    assert not page.exception
+    [box] = _reasoning_boxes(page)
+    assert [element.value for element in box.text] == [_REASONING]
+
+
+def test_page_drops_the_old_reasoning_for_a_new_question(
+    backend: _FakeBackend,
+) -> None:
+    backend.streams = [
+        _answered_stream("First answer. [1]", _REASONING_CHUNKS),
+        _answered_stream("Second answer. [1]"),
+    ]
+    page = _ask(_ask(_open_page()))
+
+    assert not page.exception
+    assert _markdown_with(page, "Second answer. [1]")
+    assert not _reasoning_boxes(page)
+
+
+@pytest.mark.parametrize(
+    "failing_response",
+    [
+        lambda: httpx.Response(500),
+        lambda: _cut_response(
+            httpx.ReadError("connection lost"),
+            ("reasoning", {"text": "Invented half thought"}),
+            ("token", {"text": "Half an answer"}),
+        ),
+        lambda: _sse_response(("reasoning", {"text": "Invented half thought"})),
+    ],
+    ids=["http_error", "connection_lost", "no_final_event"],
+)
+def test_page_shows_no_reasoning_when_a_request_fails(
+    backend: _FakeBackend, failing_response: Callable[[], httpx.Response]
+) -> None:
+    backend.streams = [
+        _answered_stream("First answer. [1]", _REASONING_CHUNKS),
+        failing_response(),
+    ]
+    page = _ask(_ask(_open_page()))
+
+    assert not page.exception
+    assert [e.value for e in page.error] == [
+        "The backend returned an unexpected error. Check the server logs."
+    ]
+    assert page.session_state["reasoning"] == ""
+    assert not _reasoning_boxes(page)
+    assert not _markdown_with(page, "Half an answer")
+    assert not _markdown_with(page, "First answer")
+
+
+def test_page_shows_a_neutral_note_for_a_not_covered_answer(
+    backend: _FakeBackend,
+) -> None:
+    sentence = "The provided papers do not cover this question."
+    backend.streams = [
+        _sse_response(_final(sentence, grounded=False, grounding="not_covered"))
+    ]
+    page = _ask(_open_page())
+
+    assert not page.exception
+    assert _NOT_COVERED_NOTE in [note.value for note in page.info]
+    assert not page.warning
+    assert not page.success
+    assert _markdown_with(page, sentence)
+
+
+@pytest.mark.parametrize("debug", [{"grounding": "no_markers"}, {}])
+def test_page_keeps_the_warning_for_other_ungrounded_answers(
+    backend: _FakeBackend, debug: dict[str, str]
+) -> None:
+    backend.streams = [_sse_response(_final("Unmarked.", grounded=False, **debug))]
+    page = _ask(_open_page())
+
+    assert not page.exception
+    assert [warning.value for warning in page.warning] == ["Not grounded"]
+    assert _NOT_COVERED_NOTE not in [note.value for note in page.info]
+
+
+def test_page_shows_a_refusal_without_a_reasoning_box(
+    backend: _FakeBackend,
+) -> None:
+    backend.streams = [
+        _sse_response(
+            _final(
+                _REFUSAL_RESULT["answer"],
+                grounded=False,
+                route="unsafe_medical_advice",
+                grounding="refused",
+            )
+        )
+    ]
+    page = _ask(_open_page())
+
+    assert not page.exception
+    assert "personal medical advice" in page.error[0].value
+    assert not page.warning
+    assert not _reasoning_boxes(page)
+
+
+def test_page_loading_note_names_the_cold_answer_model(
+    backend: _FakeBackend,
+) -> None:
+    backend.status = _two_model_status(warm=False, answer_model_warm=False)
+    page = _open_page(model_warm=False)
+
+    assert not page.exception
+    assert [note.value for note in page.info] == [
+        f"Model '{_ANSWER_MODEL}' is loading (~2 min)."
+        " Chat will be available when ready."
+    ]
+    assert not page.text_area
+
+
+def test_page_caption_shows_the_answer_model(backend: _FakeBackend) -> None:
+    backend.status = _two_model_status(warm=True, answer_model_warm=True)
+    page = _open_page()
+
+    assert not page.exception
+    assert [c.value for c in page.caption if _ANSWER_MODEL in c.value]

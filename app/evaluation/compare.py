@@ -854,6 +854,97 @@ def _outcome(delta: float) -> Literal["win", "loss", "tie"]:
     return "win" if delta > 0 else "loss"
 
 
+@dataclass(frozen=True)
+class PairedScores:
+    """A paired comparison of B against A on per-question scores, any score.
+
+    `compare_runs` builds one from retrieval metrics; the generation eval builds one
+    from "answer passes" (0 or 1) over all questions. The bootstrap is stratified by
+    question type.
+    """
+
+    n: int
+    mean_a: float
+    mean_b: float
+    mean_delta: float
+    lo: float
+    hi: float
+    wins: int
+    losses: int
+    ties: int
+    resamples: int
+    seed: int
+    per_type: tuple[TypeComparison, ...]
+
+
+def paired_score_comparison(
+    scores_a: Mapping[str, float],
+    scores_b: Mapping[str, float],
+    types: Mapping[str, QuestionType],
+    *,
+    resamples: int = DEFAULT_RESAMPLES,
+    seed: int = DEFAULT_SEED,
+) -> PairedScores:
+    """Paired comparison of per-question scores (delta = B - A).
+
+    `scores_a` and `scores_b` must name the same questions, and `types` must give each
+    one's type. The 95 % range is the stratified paired bootstrap of the mean delta.
+    """
+    if not scores_a:
+        raise ValueError("no questions to compare")
+    if set(scores_a) != set(scores_b):
+        raise ValueError("the two score sets name different questions")
+    unknown = sorted(set(scores_a) - set(types))
+    if unknown:
+        raise ValueError(f"no question type for: {', '.join(unknown)}")
+
+    deltas_by_type: dict[str, list[float]] = {}
+    per_type_scores: dict[QuestionType, list[tuple[float, float]]] = {}
+    for question_id in scores_a:
+        a, b = scores_a[question_id], scores_b[question_id]
+        qtype = types[question_id]
+        deltas_by_type.setdefault(qtype.value, []).append(b - a)
+        per_type_scores.setdefault(qtype, []).append((a, b))
+
+    lo, hi = paired_bootstrap_range(deltas_by_type, resamples=resamples, seed=seed)
+
+    per_type: list[TypeComparison] = []
+    for qtype in QuestionType:
+        pairs = per_type_scores.get(qtype)
+        if not pairs:
+            continue
+        outcomes = [_outcome(b - a) for a, b in pairs]
+        per_type.append(
+            TypeComparison(
+                type=qtype,
+                n=len(pairs),
+                mean_a=_mean([a for a, _ in pairs]),
+                mean_b=_mean([b for _, b in pairs]),
+                mean_delta=_mean([b - a for a, b in pairs]),
+                wins=outcomes.count("win"),
+                losses=outcomes.count("loss"),
+                ties=outcomes.count("tie"),
+            )
+        )
+
+    all_a = [scores_a[q] for q in scores_a]
+    all_b = [scores_b[q] for q in scores_a]
+    return PairedScores(
+        n=len(all_a),
+        mean_a=_mean(all_a),
+        mean_b=_mean(all_b),
+        mean_delta=_mean([b - a for a, b in zip(all_a, all_b, strict=True)]),
+        lo=lo,
+        hi=hi,
+        wins=sum(t.wins for t in per_type),
+        losses=sum(t.losses for t in per_type),
+        ties=sum(t.ties for t in per_type),
+        resamples=resamples,
+        seed=seed,
+        per_type=tuple(per_type),
+    )
+
+
 def compare_runs(
     run_a: RunRecord,
     run_b: RunRecord,
@@ -877,62 +968,42 @@ def compare_runs(
     if not entries:
         raise ValueError("golden set has no on-corpus questions")
 
-    deltas_by_type: dict[str, list[float]] = {}
-    per_type_scores: dict[QuestionType, list[tuple[float, float]]] = {}
-    for entry in entries:
-        a, b = scores_a[entry.id], scores_b[entry.id]
-        deltas_by_type.setdefault(entry.type.value, []).append(b - a)
-        per_type_scores.setdefault(entry.type, []).append((a, b))
-
-    lo, hi = paired_bootstrap_range(deltas_by_type, resamples=resamples, seed=seed)
-
-    per_type: list[TypeComparison] = []
-    for qtype in _types_in(entries):
-        pairs = per_type_scores[qtype]
-        outcomes = [_outcome(b - a) for a, b in pairs]
-        per_type.append(
-            TypeComparison(
-                type=qtype,
-                n=len(pairs),
-                mean_a=_mean([a for a, _ in pairs]),
-                mean_b=_mean([b for _, b in pairs]),
-                mean_delta=_mean([b - a for a, b in pairs]),
-                wins=outcomes.count("win"),
-                losses=outcomes.count("loss"),
-                ties=outcomes.count("tie"),
-            )
-        )
-
-    all_a = [scores_a[e.id] for e in entries]
-    all_b = [scores_b[e.id] for e in entries]
+    paired = paired_score_comparison(
+        {e.id: scores_a[e.id] for e in entries},
+        {e.id: scores_b[e.id] for e in entries},
+        {e.id: e.type for e in entries},
+        resamples=resamples,
+        seed=seed,
+    )
     return Comparison(
         a=run_a.meta,
         b=run_b.meta,
         metric=metric,
         cutoff_a=cutoff_a,
         cutoff_b=cutoff_b,
-        n=len(entries),
-        mean_a=_mean(all_a),
-        mean_b=_mean(all_b),
-        mean_delta=_mean([b - a for a, b in zip(all_a, all_b, strict=True)]),
-        lo=lo,
-        hi=hi,
-        wins=sum(t.wins for t in per_type),
-        losses=sum(t.losses for t in per_type),
-        ties=sum(t.ties for t in per_type),
+        n=paired.n,
+        mean_a=paired.mean_a,
+        mean_b=paired.mean_b,
+        mean_delta=paired.mean_delta,
+        lo=paired.lo,
+        hi=paired.hi,
+        wins=paired.wins,
+        losses=paired.losses,
+        ties=paired.ties,
         resamples=resamples,
         seed=seed,
-        per_type=tuple(per_type),
+        per_type=paired.per_type,
         n_off_corpus=len(golden) - len(entries),
         no_result_rate_a=no_result_rate_off_corpus(run_a, golden, cutoff_a.threshold),
         no_result_rate_b=no_result_rate_off_corpus(run_b, golden, cutoff_b.threshold),
     )
 
 
-def verdict(comparison: Comparison) -> Verdict:
+def verdict(comparison: Comparison | PairedScores) -> Verdict:
     """Decision rule (ADR-0023): B replaces A if lo > 0 and no type is clearly worse.
 
-    Meant for the primary metric (nDCG@5 at t = 0.6); the caller picks the comparison.
+    Meant for the primary metric (nDCG@5 at t = 0.6) or, in the generation eval, for
+    "answer passes"; the caller picks the comparison.
     """
     lo_above_zero = comparison.lo > 0
     worse = tuple(t.type for t in comparison.per_type if t.clearly_worse)

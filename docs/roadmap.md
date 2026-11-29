@@ -19,8 +19,8 @@ works end to end, but it is not yet a meaningful RAG system:
   UI shows a spinner for the whole duration.
 - **Stub grounding check.** `validate_node` sets `grounded = True` whenever
   citations exist and the answer is non-empty.
-- **No retrieval eval.** `scripts/eval_llm.py` produces a human-scored sheet over
-  hardcoded (faked) retrieval. There are no retrieval metrics.
+- **No retrieval eval.** The only quality tool was a hand-scored review sheet over
+  hardcoded (faked) retrieval (removed in Phase 11). There were no retrieval metrics.
 - **Small default model.** `qwen3:0.6b` is fast enough for query rewriting but too
   weak for multi-chunk synthesis with correct citations (to be quantified in Phase 11).
 - **Open:** `pip-audit` CVE drift in transitive dependencies.
@@ -49,7 +49,9 @@ These shape more than one phase, so they are settled up front.
   Evaluation runs as LangSmith experiments over versioned LangSmith datasets.
   Off by default: the app runs fully offline without it, evaluation requires an
   account, and the test suite never depends on it. The `langsmith` SDK is already
-  an indirect dependency via langgraph.
+  an indirect dependency via langgraph. (Changed later: evaluation runs are local
+  files in git and need no account; LangSmith holds optional copies,
+  [ADR-0024](adr/0024-eval-dataset-versioning-and-runner.md).)
 - **Measure before improving.** Retrieval improvements (reranking, hybrid search)
   come only after the retrieval eval exists, so every change ships with a
   measured delta.
@@ -62,7 +64,57 @@ These shape more than one phase, so they are settled up front.
 | 8 ✓ | Full-text ingestion | Parse PDFs (Docling), chunk by document structure, upgrade the embedding model, and show section/page citations. | Docling as PDF parser (ADR-0020); chunking with Docling's HybridChunker and chunk/citation identity (ADR-0021); default embedder `bge-small-en-v1.5` (ADR-0022) |
 | 9 ✓ | Retrieval evaluation | Golden set of 50 questions, **Claude-authored and LLM-labelled, not human-verified** (the owner had no time for the human filter; changed from the Gemini-drafted plan), stored in git and synced to a LangSmith dataset. Each retrieval configuration is a run (local files, optionally a LangSmith experiment). Recall@k, MRR and nDCG@k are custom functions over paper + section labels. Outcome: the BGE query prefix is adopted; threshold 0.6, `top_k` 5, rewrite on and `bge-small-en-v1.5` are kept. | Golden-set methodology (ADR-0023); dataset versioning and eval runner (ADR-0024); retrieval defaults after the eval (ADR-0025) |
 | 10 ✓ | Rerank and hybrid search | Retrieve top 20, rerank with a cross-encoder, keep top 5. BM25 + dense fusion (RRF) and a smaller chunk size were measured as eval-only experiments. Each change was judged with the Phase 9 decision rule on a golden set grown to 65 questions (20 off-corpus) and 164 labels, still LLM-labelled and not human-verified. Outcome: the MiniLM reranker is adopted (nDCG@5 0.683 against 0.565 for dense search alone, on the final golden set); no refusal rule; hybrid search and 256-token chunks are not adopted (no safe gain on top of the reranker). Smaller chunks halve the evidence text and the reranker time, to be judged in Phase 11. | Reranker (ADR-0026); hybrid search and the chunk-size addendum (ADR-0028, Proposed) |
-| 11 | Generation and safety eval | LangSmith LLM-as-judge evaluators (Gemini as judge model) scoring faithfulness, citation correctness, and relevance. Human ratings collected through LangSmith annotation queues, replacing the CSV sheet from [`scripts/eval_llm.py`](../scripts/eval_llm.py) as the calibration source; judge-human agreement reported as Cohen's κ. Precision/recall of the safety filter. Replace the stub `validate_node` based on findings. | Judge model, rubric and calibration method (amends ADR-0016); grounding validator design |
+| 11 (done, not merged) | Generation and safety eval | A local runner answers the 65 golden questions on stored retrieval. Gemini judges faithfulness, citation correctness, relevance and "not covered", and is checked only against Claude's ratings (no human rater; the planned human ratings in LangSmith annotation queues were dropped). Safety check measured for precision and recall. Outcome: OCC-RAG-0.6B writes the answers (29 of 65 pass against 20 for `qwen3:0.6b`; slower and worse on multi-section questions; the decision rule said keep the old model, the owner chose to ship), a citation rule replaces the stub `validate_node`, the support check (does the cited chunk imply the sentence) is not adopted, and a nearest-examples safety check replaces the phrase list. All labels, ratings and verdicts are LLM-made, not human-verified. | Answer judge (ADR-0029, amends ADR-0016); grounding check (ADR-0030); safety classifier (ADR-0031); answer model (ADR-0032). All Proposed |
+
+### Phase 11 status
+
+Done on its branch (`phase-11-generation-safety-eval`), not yet merged. ADRs 0029 to
+0032 await the owner's review.
+
+Not checked yet:
+
+- The full Docker Compose stack was never run with both models in a recorded check.
+- No security review of the app changes is recorded.
+- No real LangSmith upload of a judged run is recorded.
+
+Waiting for the owner:
+
+- Review [ADR-0029](adr/0029-answer-judge.md) (answer judge),
+  [ADR-0030](adr/0030-grounding-check.md) (grounding check),
+  [ADR-0031](adr/0031-safety-classifier.md) (safety classifier) and
+  [ADR-0032](adr/0032-occ-answer-model.md) (answer model).
+- LangSmith tracing, when switched on, records the whole OCC-RAG output, including
+  reasoning that quotes paper text. Keep it and state it (`docs/api.md` does), or remove
+  it from the trace.
+- A real upload also sends git details (commit author name and email, remote address,
+  branch). Decide whether that is acceptable before running it.
+- Some committed answers and judge texts copy paper text word for word. Decide whether
+  that is allowed.
+
+### Next steps after Phase 11
+
+Open follow-ups. None is in a plan or budget yet.
+
+| Follow-up | Why it is open, or what it needs |
+|---|---|
+| Compare top 10 small chunks with today's top 5 | The owner left it out. About 1 hour of runs plus 65 judge calls |
+| A full run with the model's thinking mode | The owner does not want thinking in the app |
+| A language model as safety check, with more wordings or `qwen3:1.7b` | Dropped: nearest examples did better |
+| Check the judge on the 40 rated answers with a Gemini Flash model | 20 calls a day, so 2 days |
+| Automated end-to-end test: an isolated Compose stack and a script that probes the stream | Needs its own ports and project name per run in `docker-compose.yml`. Medium |
+| OCC-RAG-1.7B as an option for better hardware | 68 s per answer on this processor |
+| Ask OCC-RAG for its own `[n]` markers in the prompt; sources per sentence | Untested |
+| Load the search embedding model only when needed | Today, if it cannot load, `/query` returns HTTP 500 before the safety fallback runs. The owner chose to leave it |
+| A support check that reads single sentences or short passages, plus the question for very short answers | The current one accepted 13 of 99 sentences copied from a chunk, but 99 of 99 when it read only that sentence. Needs a new measurement. The owner decided: later |
+| Make the support check count end-of-paragraph markers for every sentence, as the judge does | It counts them for the last sentence only. Settle before any adoption. Small |
+| Judge marks some answers that hold only the "not covered" sentence as unfaithful, against its rubric | 4 OCC-RAG and 5 `qwen3:0.6b` answers; no pass changes. Stated in the answer judge record (ADR-0029); the judge is unchanged |
+| Cap number ranges in the OCC-RAG source-line reader | A line such as "1-100000000" in live model output would use a lot of memory. A cap changes no result. Small |
+| Start script: do not stop when a download fails but the models are present | It now depends on two download sites. Small |
+| Check the missing-key error of `upload` with an empty key value | `.env` is loaded, so only unsetting the variable would upload for real. `docs/evaluation.md` shows the safe command |
+
+Settled in Phase 11: Ollama's prompt cache. Compose turns it off by default; a host
+Ollama needs `LLAMA_ARG_CACHE_RAM=0` in the operating system and, separately, the
+answer model pulled (see `docs/setup.md`).
 
 ### Phase 9 findings that feed Phase 10
 
@@ -100,7 +152,7 @@ human-verified, with only 5 off-corpus questions.
   holds 1.8 distinct papers on average).
 - **`top_k`:** k = 10 lifts Recall from 0.509 to 0.687 at about twice the evidence
   tokens, above the 4000-token evidence budget of `generate_node`. Its effect on
-  answers belongs to Phase 11.
+  answers belongs to Phase 11 (not measured there, see the next steps above).
 
 ### Phase 9 diagnosis follow-ups (decide later)
 
@@ -122,6 +174,9 @@ main loss is ranking. Pick these up in the stage shown:
 | 6 | Larger second-reader sample, with a non-Claude reader or a human, and ranks 6 to 20 included | Phase 11 (with the judge calibration) | The first pass used Claude, so it is not independent. The calibration step needs a human anyway |
 | 7 | ~~Rebuild the live `papers` collection~~ Done: the live `papers` collection holds 595 chunks and the eval preflight passes (checked in the Phase 9 verify) | - | - |
 | 8 | Fix the rewriter `Rewritten question:` leak and re-run the four evals | Before Phase 10 Execute | See the rewriter bullet above |
+
+Phase 11 did not pick up rows 3, 5 and 6: it changed no retrieval step, built no
+automatic pooling and ran no larger second reading. They stay open.
 
 ### Exit criteria (every phase)
 
@@ -152,7 +207,8 @@ Decided in each phase's own discussion, not now:
 - Reranker candidates: `ms-marco-MiniLM-L-6-v2`, `bge-reranker-base`, optionally a
   Jina reranker (non-commercial license) (Phase 10)
 - Which Gemini model name is current at implementation time (`GEMINI_MODEL` is
-  configurable)
+  configurable; settled in Phase 11: the default is `gemini-3.5-flash-lite`,
+  see the amendment in the hosted provider record, ADR-0016)
 
 ## Out of scope / parked
 

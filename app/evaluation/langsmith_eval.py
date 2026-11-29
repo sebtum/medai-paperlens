@@ -17,6 +17,15 @@ and labels from the example, call the metric function and return the number.
   those with the scores of the local path for the same run and raises on any
   difference.
 
+`upload_command` puts an already judged generation run into LangSmith, only for
+browsing (Phase 11, T18). It syncs the golden set, then runs one experiment whose
+target returns the stored answer and whose evaluators return the stored verdicts. It
+calls no generator, judge or Qdrant. Uploaded: question ids and questions (with the
+golden dataset), the stored answers, the verdict scores and chosen run metadata; never
+chunk text, judge reasons or model reasoning. Every local check runs before the first
+LangSmith call. The same `ScoreBook` rule applies, and the book also collects the
+errors of the client's background upload.
+
 `aevaluate` is injected (`aevaluate_fn`), so tests need no LangSmith account or network.
 This module imports no `langsmith` code.
 """
@@ -24,9 +33,12 @@ This module imports no `langsmith` code.
 from __future__ import annotations
 
 import functools
+import logging
+import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
 from qdrant_client import AsyncQdrantClient
 
@@ -39,7 +51,13 @@ from app.evaluation.compare import (
     question_scores,
 )
 from app.evaluation.golden import GoldenEntry, QuestionType
-from app.evaluation.langsmith_sync import DATASET_NAME
+from app.evaluation.langsmith_sync import (
+    DATASET_NAME,
+    GitRunner,
+    LangSmithClient,
+    prepare_committed_golden,
+    sync_golden,
+)
 from app.evaluation.metrics import (
     RankedHit,
     is_empty,
@@ -56,6 +74,13 @@ from app.evaluation.target import (
 from app.llm.base import LlmProvider
 from app.retrieval.embedding import EmbeddingProvider
 from app.retrieval.rerank import Reranker
+
+if TYPE_CHECKING:
+    # `judge` imports `runner`, which imports this module: at run time the upload
+    # imports `judge` inside its functions.
+    from app.evaluation.judge import ScoredRun
+
+logger = logging.getLogger(__name__)
 
 EXPERIMENT_K = 5
 EXPERIMENT_THRESHOLD = 0.6
@@ -372,12 +397,17 @@ async def run_experiment(
         )
     except Exception as exc:
         book.fail("aevaluate", exc)
+    _raise_on_failures(book)
+    return ExperimentOutcome(scores=book.scores)
+
+
+def _raise_on_failures(book: ScoreBook) -> None:
+    """Raise `ExperimentError` listing every error the book recorded."""
     if book.failures:
         raise ExperimentError(
             f"{len(book.failures)} experiment error(s):\n"
             + "\n".join(f"- {line}" for line in book.failures)
         )
-    return ExperimentOutcome(scores=book.scores)
 
 
 # ---------------------------------------------------------------------------
@@ -441,3 +471,261 @@ def check_against_local(
             f"{len(problems)} score(s) differ between experiment and local run:\n"
             + "\n".join(f"- {line}" for line in problems)
         )
+
+
+# ---------------------------------------------------------------------------
+# Generation: upload of an already judged run
+# ---------------------------------------------------------------------------
+
+ANSWER_PASSES_KEY = "answer_passes"
+"""Feedback key of the main score; the other keys are the judge's criteria."""
+
+_GENERATOR_KEYS = ("provider", "model", "think", "num_ctx", "seed", "num_predict")
+_PROMPT_KEYS = ("name", "sha256")
+_RETRIEVAL_KEYS = ("run", "golden_sha256", "collection", "top_k", "score_kind")
+_RUN_KEYS = (
+    "evidence_budget_tokens",
+    "answer_format",
+    "reference_rule_version",
+    "question_count",
+)
+
+UploadErrorCallback = Callable[[Exception], None]
+
+
+class UploadClient(LangSmithClient, Protocol):
+    """The sync's slice of `langsmith.Client`, plus `flush` for queued uploads."""
+
+    def flush(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class UploadOptions:
+    run: str
+    judge_model: str
+    golden_path: Path
+    papers_dir: Path
+    gen_runs_dir: Path
+    judgements_dir: Path
+    dataset_name: str = DATASET_NAME
+
+
+@dataclass(frozen=True)
+class UploadServices:
+    """Everything the upload touches besides the files it reads; fakes in tests.
+
+    `client_factory` receives the function the client has to call when its background
+    upload fails.
+    """
+
+    client_factory: Callable[[UploadErrorCallback], UploadClient]
+    aevaluate_factory: Callable[[], AevaluateFn]
+    git: GitRunner
+
+
+@dataclass(frozen=True)
+class StoredRow:
+    """One judged answer: the golden question, the stored answer and its scores."""
+
+    question: str
+    answer: str
+    scores: Mapping[str, float]
+
+
+def upload_score_keys() -> tuple[str, ...]:
+    """The feedback keys of an uploaded run: each criterion, then "answer passes"."""
+    from app.evaluation.judge import CRITERIA
+
+    return (*CRITERIA, ANSWER_PASSES_KEY)
+
+
+def stored_rows(
+    scored: ScoredRun, entries: Sequence[GoldenEntry]
+) -> dict[str, StoredRow]:
+    """One row per golden question, keyed by id, in golden order.
+
+    `scored` already holds a current verdict for every answer of the run. Raises
+    `ExperimentError` unless the run answers every golden question exactly once: the
+    experiment runs over the whole dataset.
+    """
+    from app.evaluation.judge import CRITERIA
+
+    name = scored.run.name
+    answers = {record.id: record.answer for record in scored.run.questions}
+    if len(answers) != len(scored.run.questions):
+        raise ExperimentError(f"run {name!r} repeats question ids")
+    missing = [entry.id for entry in entries if entry.id not in answers]
+    if missing:
+        shown = ", ".join(missing[:8]) + (" ..." if len(missing) > 8 else "")
+        raise ExperimentError(
+            f"run {name!r} is partial: no answer for {len(missing)} of "
+            f"{len(entries)} golden questions ({shown}). Only a complete run can be "
+            "uploaded."
+        )
+    judged = {answer.id: answer for answer in scored.answers}
+    rows: dict[str, StoredRow] = {}
+    for entry in entries:
+        result = judged[entry.id]
+        scores = {key: float(getattr(result.verdict, key)) for key in CRITERIA}
+        scores[ANSWER_PASSES_KEY] = float(result.passes)
+        rows[entry.id] = StoredRow(entry.question, answers[entry.id], scores)
+    return rows
+
+
+def make_stored_answer_target(
+    rows: Mapping[str, StoredRow], book: ScoreBook
+) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
+    """The async target: the stored answer of the example's question, nothing else.
+
+    Like the retrieval target, it raises for a dataset that differs from the local
+    golden file.
+    """
+
+    async def target(inputs: dict[str, Any]) -> dict[str, Any]:
+        question_id = str(inputs.get("id", ""))
+        try:
+            row = rows.get(question_id)
+            if row is None:
+                raise ExperimentError(
+                    f"dataset example {question_id!r} is not in the local golden file"
+                )
+            if row.question != inputs.get("question"):
+                raise ExperimentError(
+                    f"dataset question for {question_id} differs from the local "
+                    "golden file; run scripts.sync_golden"
+                )
+        except Exception as exc:
+            book.fail(f"target {question_id or '<no id>'}", exc)
+            raise
+        return {"answer": row.answer}
+
+    return target
+
+
+def make_stored_verdict_evaluators(
+    rows: Mapping[str, StoredRow], book: ScoreBook
+) -> list[_Evaluator]:
+    """One evaluator per feedback key; each returns the question's stored score.
+
+    A score is only attached to the answer that was judged: other outputs raise.
+    """
+
+    def adapter(key: str) -> _Evaluator:
+        def evaluator(
+            inputs: dict[str, Any], outputs: dict[str, Any]
+        ) -> dict[str, Any]:
+            question_id = str(inputs["id"])
+            row = rows[question_id]
+            if outputs.get("answer") != row.answer:
+                raise ExperimentError(
+                    f"{question_id}: the outputs are not the judged answer"
+                )
+            score = row.scores[key]
+            book.record(key, question_id, score)
+            return {"key": key, "score": score}
+
+        evaluator.__name__ = key  # the name LangSmith shows for the evaluator
+        return _guarded(book, key, evaluator)
+
+    return [adapter(key) for key in upload_score_keys()]
+
+
+def _pick(source: Mapping[str, Any], keys: Sequence[str]) -> dict[str, Any]:
+    return {key: source[key] for key in keys if key in source}
+
+
+def upload_metadata(
+    scored: ScoredRun, golden_sha: str, git_hash: str
+) -> dict[str, Any]:
+    """Experiment metadata: chosen fields of the run and the judge.
+
+    Only listed fields are copied, so a new run field is not uploaded by accident.
+    """
+    from app.evaluation.judge import JUDGE_NOTE
+
+    meta = scored.run.meta
+    return {
+        "run_name": scored.run.name,
+        "run_created_utc": meta.get("created_utc"),
+        "run_git_version": meta.get("git_version"),
+        "generator": _pick(meta.get("generator", {}), _GENERATOR_KEYS),
+        "prompt": _pick(meta.get("prompt", {}), _PROMPT_KEYS),
+        "retrieval": _pick(meta.get("retrieval", {}), _RETRIEVAL_KEYS),
+        **_pick(meta, _RUN_KEYS),
+        "judge_model": scored.judge_model,
+        "judge_config_sha256": scored.config_sha256,
+        "golden_sha256": golden_sha,
+        "git_hash": git_hash,
+        "note": JUDGE_NOTE,
+    }
+
+
+async def upload_command(options: UploadOptions, services: UploadServices) -> list[str]:
+    """Sync the golden set, then upload one judged run as one experiment.
+
+    Needs `LANGSMITH_API_KEY`. The run, its verdicts and the golden file are checked
+    before the client is created, so a refused run writes nothing. Raises when the
+    sync, the target, an evaluator or the upload fails, or when a question did not
+    get its stored scores. Returns the lines to print.
+    """
+    if not os.getenv("LANGSMITH_API_KEY", "").strip():
+        raise ExperimentError(
+            "LANGSMITH_API_KEY is not set. Set it in the environment or .env "
+            "(see .env.example) to upload a run. Nothing was synced or uploaded."
+        )
+    from app.evaluation.judge import load_scored_run
+
+    scored = load_scored_run(
+        options.run,
+        judge_model=options.judge_model,
+        golden_path=options.golden_path,
+        gen_runs_dir=options.gen_runs_dir,
+        judgements_dir=options.judgements_dir,
+    )
+    golden = prepare_committed_golden(
+        options.golden_path, options.papers_dir, services.git
+    )
+    rows = stored_rows(scored, golden.entries)
+
+    book = ScoreBook()
+    client = services.client_factory(functools.partial(book.fail, "background upload"))
+    sync = sync_golden(
+        client,
+        golden.entries,
+        golden.sha256,
+        golden.git_hash,
+        dataset_name=options.dataset_name,
+    )
+    logger.info("%s", sync.summary())
+    try:
+        await services.aevaluate_factory()(
+            make_stored_answer_target(rows, book),
+            data=options.dataset_name,
+            evaluators=make_stored_verdict_evaluators(rows, book),
+            metadata=upload_metadata(scored, golden.sha256, golden.git_hash),
+            experiment_prefix=f"generation-{scored.run.name}",
+            description=(
+                f"Stored answers of generation run {scored.run.name} with the stored "
+                f"verdicts of {scored.judge_model}; nothing generated or judged again. "
+                "The judge is an LLM and the golden set is LLM-labelled (Claude), not "
+                "human-verified."
+            ),
+            max_concurrency=1,
+            client=client,
+        )
+        client.flush()  # so background upload errors are in the book before the check
+    except Exception as exc:
+        book.fail("experiment", exc)
+    _raise_on_failures(book)
+    check_against_local(
+        ExperimentOutcome(scores=book.scores),
+        {
+            key: {question_id: row.scores[key] for question_id, row in rows.items()}
+            for key in upload_score_keys()
+        },
+    )
+    return [
+        sync.summary(),
+        f"LangSmith experiment finished: {len(rows)} stored answers of run "
+        f"{scored.run.name!r} with the stored verdicts of {scored.judge_model}.",
+    ]

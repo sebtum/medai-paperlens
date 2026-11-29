@@ -340,22 +340,52 @@ async def rewrite_query(
 
 @dataclass(frozen=True)
 class ChunkPayload:
-    """The payload fields of one chunk that the eval reads: title and text."""
+    """The payload fields of one chunk that the eval reads.
+
+    `title` and `text` feed the reranker and the token estimate. `section`, `page`,
+    `authors`, `year` and `doi` rebuild the evidence the answer prompt shows (the
+    generation eval); a missing optional field is `None` (`authors`: empty).
+    """
 
     title: str
     text: str
+    section: str | None = None
+    page: int | None = None
+    authors: tuple[str, ...] = ()
+    year: int | None = None
+    doi: str | None = None
 
 
-_PAYLOAD_FIELDS = ["title", "text", "paper_id", "chunk_index"]
+_PAYLOAD_FIELDS = [
+    "title",
+    "text",
+    "paper_id",
+    "chunk_index",
+    "section",
+    "page",
+    "authors",
+    "year",
+    "doi",
+]
+
+
+def _optional_text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _optional_number(value: object) -> int | None:
+    # bool is an int subclass; a stray True/False is not a page or a year.
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 async def fetch_chunk_payloads(
     client: AsyncQdrantClient, collection: str, refs: Iterable[tuple[str, int]]
 ) -> dict[tuple[str, int], ChunkPayload]:
-    """Title and text by `(paper_id, chunk_index)` for the chunks that have any text.
+    """Payload fields by `(paper_id, chunk_index)` for the chunks that have any text.
 
     Read from the Qdrant payload and kept in memory only: it feeds the reranker, the
-    token estimate and the n-gram probe. A missing title becomes an empty string.
+    token estimate, the n-gram probe and the generation eval's evidence. A missing
+    title becomes an empty string; malformed optional fields become `None`.
     """
     wanted = sorted(set(refs))
     if not wanted:
@@ -380,8 +410,19 @@ async def fetch_chunk_payloads(
             and isinstance(text, str)
         ):
             title = payload.get("title")
+            authors = payload.get("authors")
             found[(paper_id, index)] = ChunkPayload(
-                title=title if isinstance(title, str) else "", text=text
+                title=title if isinstance(title, str) else "",
+                text=text,
+                section=_optional_text(payload.get("section")),
+                page=_optional_number(payload.get("page")),
+                authors=(
+                    tuple(a for a in authors if isinstance(a, str))
+                    if isinstance(authors, list)
+                    else ()
+                ),
+                year=_optional_number(payload.get("year")),
+                doi=_optional_text(payload.get("doi")),
             )
     return found
 

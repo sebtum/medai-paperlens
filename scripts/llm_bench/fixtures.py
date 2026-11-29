@@ -1,8 +1,9 @@
-"""Static question + evidence fixtures for benchmark_llm.py and eval_llm.py.
+"""Static question + evidence fixtures for benchmark_llm.py (speed only).
 
-Evidence is hand-picked directly from data/papers/*.json so both scripts can
+Evidence is hand-picked directly from data/papers/*.json so the benchmark can
 exercise the real generate/rewrite prompts without needing a live Qdrant
-instance or the embedding model - retrieval is deliberately faked here.
+instance or the embedding model - retrieval is deliberately faked here. Answer
+quality is measured on real retrieval by scripts/eval_generation.py.
 """
 
 from dataclasses import dataclass

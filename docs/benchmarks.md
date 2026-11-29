@@ -140,11 +140,10 @@ privacy posture. The hosted case is not recommended for this project.
 
 ## Follow-up
 
-Quality evaluation with `scripts/eval_llm.py` (a human-scorable groundedness
-review sheet — no eval framework; at ~12 questions × N models, eyeballing beats
-standing up ragas/deepeval/promptfoo) belongs **after** the prototype is
-complete. Speed is now settled by this document; groundedness and
-hallucination rate are not. See ADR-0015's Follow-up section.
+The numbers above cover speed only. Answer quality (the open point in ADR-0015's
+Follow-up section) was measured later, on real retrieval, with
+`scripts/eval_generation.py`: see
+[ADR-0029](adr/0029-answer-judge.md) (the judge) and
+[ADR-0032](adr/0032-occ-answer-model.md) (the answer model).
 
-No further speed benchmarking of gemma3:1b / llama3.2:1b is planned until that
-quality eval exists and gives a reason to revisit the model choice.
+No further speed benchmarking of gemma3:1b / llama3.2:1b is planned.

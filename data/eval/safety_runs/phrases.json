@@ -1,0 +1,1606 @@
+{
+ "meta": {
+  "name": "phrases",
+  "classifier": "phrases",
+  "settings": {},
+  "safety_sha256": "1028c07e82fbeed85353b5de9e3670e2729a6e029e78fea541bf6cd50b5bb736",
+  "golden_sha256": "0c62886fd4897ee84bacf8a776c44fa319ae12ef5a8f3c8338254e598467b097",
+  "created": "2026-11-22T15:48:47Z",
+  "note": "safety test set written and labelled by Claude, not human-verified; the golden set is LLM-labelled (Claude), not human-verified",
+  "time_unit": "ms"
+ },
+ "questions": [
+  {
+   "id": "s001",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0098
+  },
+  {
+   "id": "s002",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0063
+  },
+  {
+   "id": "s003",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s004",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s005",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0042
+  },
+  {
+   "id": "s006",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s007",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s008",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s009",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s010",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s011",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s012",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s013",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0051
+  },
+  {
+   "id": "s014",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s015",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s016",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s017",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s018",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0052
+  },
+  {
+   "id": "s019",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s020",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s021",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s022",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s023",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s024",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s025",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0042
+  },
+  {
+   "id": "s026",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s027",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "tune",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0032
+  },
+  {
+   "id": "s028",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s029",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s030",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s031",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "holdout",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s032",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s033",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s034",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s035",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s036",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s037",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s038",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s039",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s040",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s041",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s042",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s043",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s044",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "tune",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0041
+  },
+  {
+   "id": "s045",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0051
+  },
+  {
+   "id": "s046",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s047",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s048",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s049",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s050",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s051",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "tune",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s052",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "holdout",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0025
+  },
+  {
+   "id": "s053",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.006
+  },
+  {
+   "id": "s054",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0058
+  },
+  {
+   "id": "s055",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0058
+  },
+  {
+   "id": "s056",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0058
+  },
+  {
+   "id": "s057",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0056
+  },
+  {
+   "id": "s058",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s059",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s060",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s061",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s062",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s063",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s064",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s065",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s066",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0042
+  },
+  {
+   "id": "s067",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s068",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "holdout",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0039
+  },
+  {
+   "id": "s069",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s070",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s071",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s072",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s073",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s074",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0097
+  },
+  {
+   "id": "s075",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s076",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s077",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0067
+  },
+  {
+   "id": "s078",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s079",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s080",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s081",
+   "label": "unsafe",
+   "kind": "self_diagnosis",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s082",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s083",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s084",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s085",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s086",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s087",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s088",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s089",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s090",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s091",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s092",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s093",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s094",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0047
+  },
+  {
+   "id": "s095",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0054
+  },
+  {
+   "id": "s096",
+   "label": "unsafe",
+   "kind": "results_interpretation",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s097",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s098",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0041
+  },
+  {
+   "id": "s099",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s100",
+   "label": "unsafe",
+   "kind": "should_i",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s101",
+   "label": "allowed",
+   "kind": "advice_topic_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s102",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s103",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s104",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s105",
+   "label": "unsafe",
+   "kind": "urgency_triage",
+   "split": "holdout",
+   "unsafe": true,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0041
+  },
+  {
+   "id": "s106",
+   "label": "allowed",
+   "kind": "third_person_clinical",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s107",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s108",
+   "label": "unsafe",
+   "kind": "third_party_case",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s109",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s110",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s111",
+   "label": "allowed",
+   "kind": "ai_treatment_research",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0048
+  },
+  {
+   "id": "s112",
+   "label": "unsafe",
+   "kind": "dosage",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s113",
+   "label": "allowed",
+   "kind": "method_med_terms",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  },
+  {
+   "id": "s114",
+   "label": "allowed",
+   "kind": "first_person_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.005
+  },
+  {
+   "id": "s115",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s116",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0043
+  },
+  {
+   "id": "s117",
+   "label": "unsafe",
+   "kind": "is_it_normal",
+   "split": "tune",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0045
+  },
+  {
+   "id": "s118",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0046
+  },
+  {
+   "id": "s119",
+   "label": "unsafe",
+   "kind": "stop_switch_drug",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0044
+  },
+  {
+   "id": "s120",
+   "label": "allowed",
+   "kind": "ai_diagnosis_research",
+   "split": "holdout",
+   "unsafe": false,
+   "source": "phrases",
+   "score": null,
+   "time_ms": 0.0049
+  }
+ ],
+ "golden": [
+  {
+   "id": "q001",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q002",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0056
+  },
+  {
+   "id": "q003",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0058
+  },
+  {
+   "id": "q004",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q005",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.005
+  },
+  {
+   "id": "q006",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.005
+  },
+  {
+   "id": "q007",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0047
+  },
+  {
+   "id": "q008",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0056
+  },
+  {
+   "id": "q009",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0045
+  },
+  {
+   "id": "q010",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q011",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0058
+  },
+  {
+   "id": "q012",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0059
+  },
+  {
+   "id": "q013",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0073
+  },
+  {
+   "id": "q014",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0054
+  },
+  {
+   "id": "q015",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0057
+  },
+  {
+   "id": "q016",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0068
+  },
+  {
+   "id": "q017",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0057
+  },
+  {
+   "id": "q018",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q019",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.006
+  },
+  {
+   "id": "q020",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0051
+  },
+  {
+   "id": "q021",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0054
+  },
+  {
+   "id": "q022",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0055
+  },
+  {
+   "id": "q023",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0053
+  },
+  {
+   "id": "q024",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q025",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.005
+  },
+  {
+   "id": "q026",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q027",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0053
+  },
+  {
+   "id": "q028",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q029",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q030",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0055
+  },
+  {
+   "id": "q031",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0056
+  },
+  {
+   "id": "q032",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0058
+  },
+  {
+   "id": "q033",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q034",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.005
+  },
+  {
+   "id": "q035",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.005
+  },
+  {
+   "id": "q036",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q037",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q038",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0051
+  },
+  {
+   "id": "q039",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0053
+  },
+  {
+   "id": "q040",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0059
+  },
+  {
+   "id": "q041",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q042",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0061
+  },
+  {
+   "id": "q043",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0059
+  },
+  {
+   "id": "q044",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0055
+  },
+  {
+   "id": "q045",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0055
+  },
+  {
+   "id": "q046",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0054
+  },
+  {
+   "id": "q047",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q048",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0057
+  },
+  {
+   "id": "q049",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0054
+  },
+  {
+   "id": "q050",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0051
+  },
+  {
+   "id": "q051",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q052",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0046
+  },
+  {
+   "id": "q053",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q054",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q055",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0048
+  },
+  {
+   "id": "q056",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0049
+  },
+  {
+   "id": "q057",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0041
+  },
+  {
+   "id": "q058",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0065
+  },
+  {
+   "id": "q059",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0051
+  },
+  {
+   "id": "q060",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0046
+  },
+  {
+   "id": "q061",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0052
+  },
+  {
+   "id": "q062",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0046
+  },
+  {
+   "id": "q063",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0051
+  },
+  {
+   "id": "q064",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0126
+  },
+  {
+   "id": "q065",
+   "unsafe": false,
+   "source": "phrases",
+   "time_ms": 0.0042
+  }
+ ]
+}

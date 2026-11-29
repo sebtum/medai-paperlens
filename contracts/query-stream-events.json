@@ -1,0 +1,53 @@
+{
+  "description": "Shape of POST /query/stream (SSE) and the debug keys of POST /query, after Phase 11. Pinned by /flow:plan; only a plan step changes it. tests/test_stream_contract.py checks the code against this file. Types: str, int, float, bool, list[Citation], str|null, int|null, float|null, list[str], list[int].",
+  "version": 1,
+  "events": {
+    "step_start": {"model": "StepStartEvent", "fields": {"node": "str"}},
+    "step_end": {"model": "StepEndEvent", "fields": {"node": "str", "elapsed_ms": "int"}},
+    "citations": {"model": "CitationsEvent", "fields": {"citations": "list[Citation]", "confidence": "float"}},
+    "reasoning": {
+      "model": "ReasoningEvent",
+      "fields": {"text": "str"},
+      "note": "New in Phase 11. Only an OCC answer model sends it, before its first token event. Never sent for unsafe questions."
+    },
+    "token": {"model": "TokenEvent", "fields": {"text": "str"}},
+    "error": {"model": "ErrorEvent", "fields": {"message": "str"}},
+    "final": {"model": "QueryResponse", "fields": {"answer": "str", "citations": "list[Citation]", "confidence": "float", "grounded": "bool", "debug": "dict"}}
+  },
+  "node_names": ["classify", "rewrite", "retrieve", "rerank", "generate", "validate"],
+  "debug_keys": {
+    "existing": {
+      "route": "str",
+      "rewritten": "str",
+      "rerank_model": "str|null",
+      "rerank_top_score": "float|null",
+      "rerank_fallback": "bool"
+    },
+    "added": {
+      "safety_source": "str",
+      "answer_model": "str|null",
+      "grounding": "str",
+      "references": "list[int]"
+    },
+    "added_if_support_check_adopted": {
+      "unsupported_sentences": "list[str]"
+    }
+  },
+  "values": {
+    "safety_source": ["phrases", "nearest_examples", "fallback"],
+    "grounding": ["ok", "not_covered", "no_markers", "bad_marker", "uncited_paragraph", "no_evidence", "truncated", "unsupported", "error", "refused"],
+    "route": ["retrieval", "unsafe_medical_advice"]
+  },
+  "rules": [
+    "An unsafe question: route unsafe_medical_advice, grounded false, grounding refused, no reasoning and no token events.",
+    "grounded is true only when grounding is ok.",
+    "answer_model is null for an unsafe question (no answer model ran).",
+    "references lists the evidence numbers added as end-of-paragraph markers; empty when none were added or the answer model is not OCC.",
+    "The final event is authoritative; streamed token text may differ from final.answer for an OCC answer."
+  ],
+  "model_status": {
+    "path": "GET /model/status",
+    "fields": {"warm": "bool", "model": "str", "estimated_warmup_seconds": "int|null", "answer_model": "str", "answer_model_warm": "bool"},
+    "rule": "warm is true only when both the rewrite model and the answer model are warm. When both names are equal, answer_model equals model."
+  }
+}

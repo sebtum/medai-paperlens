@@ -738,3 +738,57 @@ def test_gate_curve_report_lists_counts_and_the_caveat() -> None:
     assert "top-1" in text
     assert R9_SENTENCE in text
     assert all(ord(ch) < 128 for ch in text)
+
+
+# ---------------------------------------------------------------- generic comparison
+
+
+def test_paired_score_comparison_matches_compare_runs() -> None:
+    from app.evaluation.compare import paired_score_comparison
+
+    golden = _golden({F: 3, T: 3, OFF: 2})
+    run_a = _run("a", golden, lambda e: 3)
+    run_b = _run("b", golden, lambda e: 1 if e.type is F else 3)
+    comparison = compare_runs(run_a, run_b, golden)
+    entries = [e for e in golden if e.type is not OFF]
+    scores_a = question_scores(run_a, golden)
+    scores_b = question_scores(run_b, golden)
+    paired = paired_score_comparison(
+        {e.id: scores_a[e.id] for e in entries},
+        {e.id: scores_b[e.id] for e in entries},
+        {e.id: e.type for e in entries},
+    )
+    assert (paired.n, paired.lo, paired.hi) == (
+        comparison.n,
+        comparison.lo,
+        comparison.hi,
+    )
+    assert paired.per_type == comparison.per_type
+    assert (paired.wins, paired.losses, paired.ties) == (
+        comparison.wins,
+        comparison.losses,
+        comparison.ties,
+    )
+
+
+def test_paired_score_comparison_on_pass_scores_including_off_corpus() -> None:
+    from app.evaluation.compare import paired_score_comparison
+
+    types = {"q1": F, "q2": F, "q3": T, "q4": OFF}
+    a = {"q1": 0.0, "q2": 0.0, "q3": 0.0, "q4": 0.0}
+    b = {"q1": 1.0, "q2": 1.0, "q3": 1.0, "q4": 1.0}
+    result = paired_score_comparison(a, b, types)
+    assert result.n == 4 and result.mean_delta == 1.0 and result.lo == 1.0
+    assert {t.type for t in result.per_type} == {F, T, OFF}
+    assert verdict(result).adopt
+
+
+def test_paired_score_comparison_refuses_mismatched_input() -> None:
+    from app.evaluation.compare import paired_score_comparison
+
+    with pytest.raises(ValueError, match="different questions"):
+        paired_score_comparison({"q1": 1.0}, {"q2": 1.0}, {"q1": F, "q2": F})
+    with pytest.raises(ValueError, match="no question type"):
+        paired_score_comparison({"q1": 1.0}, {"q1": 1.0}, {})
+    with pytest.raises(ValueError, match="no questions"):
+        paired_score_comparison({}, {}, {})
