@@ -150,6 +150,17 @@ curl -N -X POST localhost:8000/query/stream -H "content-type: application/json" 
 
 Without Docker, and all settings: [setup guide](docs/setup.md).
 
+## Key names
+
+| What | Name | Details |
+|---|---|---|
+| Answer model setting | `OLLAMA_ANSWER_MODEL`, default OCC-RAG-0.6B | [setup](docs/setup.md) |
+| Model reasoning in the stream | `reasoning` event (OCC-RAG only, before the answer) | [API](docs/api.md) |
+| Why an answer counts as grounded or not | `debug.grounding` | [API](docs/api.md) |
+| Safety check | nearest labelled examples, phrase list as fallback | [API](docs/api.md) |
+| Judge an answer run | `.\.venv\Scripts\python.exe -m scripts.eval_generation judge --run <run>` | [evaluations](docs/evaluation.md) |
+| Measure the support check (not used by the app) | `.\.venv\Scripts\python.exe -m scripts.eval_generation support --run <run>` | [evaluations](docs/evaluation.md) |
+
 ## Known limits
 
 What would have to change before calling this production-ready:
