@@ -2,13 +2,15 @@
 
 Run as a module:  python -m scripts.eval_generation COMMAND
 with COMMAND one of generate, judge, compare, agreement, stability, sample,
-rate-sheet, rate-import, support.
+rate-sheet, rate-import, support, upload.
 
-Only argument parsing, `.env` loading (like scripts/eval_retrieval.py) and printing
-live here. The logic is in `app/evaluation/generation.py` (generate) and
-`app/evaluation/judge.py` (judge, compare, agreement, stability),
-`app/evaluation/agreement.py` (sample, rate-sheet, rate-import) and
-`app/evaluation/support_eval.py` (support). To add a subcommand: write a
+Only argument parsing, `.env` loading (like scripts/eval_retrieval.py), the real
+LangSmith factories and printing live here. The logic is in
+`app/evaluation/generation.py` (generate), `app/evaluation/judge.py` (judge, compare,
+agreement, stability), `app/evaluation/agreement.py` (sample, rate-sheet,
+rate-import), `app/evaluation/support_eval.py` (support) and
+`app/evaluation/langsmith_eval.py` (upload: opt-in, needs LANGSMITH_API_KEY, syncs the
+golden set first). To add a subcommand: write a
 `_add_<name>(sub)` function, call it from `build_parser`, and add a branch to
 `_dispatch`. Exit code 1 on any failure; the full message goes to the log.
 """
@@ -20,6 +22,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import cast
 
 import dotenv
 
@@ -65,8 +68,18 @@ from app.evaluation.judge import (
     judge_command,
     stability_command,
 )
+from app.evaluation.langsmith_eval import (
+    AevaluateFn,
+    UploadClient,
+    UploadErrorCallback,
+    UploadOptions,
+    UploadServices,
+    upload_command,
+)
+from app.evaluation.langsmith_sync import DATASET_NAME, SyncError
 from app.evaluation.runner import (
     DEFAULT_GOLDEN,
+    DEFAULT_PAPERS_DIR,
     DEFAULT_RUNS_DIR,
     EVAL_ERRORS,
 )
@@ -79,6 +92,7 @@ from app.evaluation.support_eval import (
 )
 from app.workflow.generate import DEFAULT_EVIDENCE_BUDGET_TOKENS
 from app.workflow.grounding import SupportCheckError
+from scripts.sync_golden import run_git
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +101,7 @@ CLI_ERRORS: tuple[type[Exception], ...] = (
     GenRunFormatError,
     JudgementsFormatError,
     SupportCheckError,
+    SyncError,
 )
 
 
@@ -393,6 +408,26 @@ def _add_support(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> No
     _add_out(support)
 
 
+def _add_upload(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    upload = sub.add_parser(
+        "upload",
+        help="Sync the golden set and upload a judged run to LangSmith (opt-in, needs "
+        "LANGSMITH_API_KEY; stored answers and verdicts only).",
+    )
+    upload.add_argument("--run", required=True, help="Judged generation run name.")
+    upload.add_argument(
+        "--papers-dir",
+        default=os.getenv("PAPERS_DIR", str(DEFAULT_PAPERS_DIR)),
+        help="Paper manifests used to validate the golden set (env: PAPERS_DIR).",
+    )
+    upload.add_argument(
+        "--dataset",
+        default=DATASET_NAME,
+        help="LangSmith dataset name (default: %(default)s).",
+    )
+    _add_judge_paths(upload)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.eval_generation",
@@ -408,6 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_rate_sheet(sub)
     _add_rate_import(sub)
     _add_support(sub)
+    _add_upload(sub)
     return parser
 
 
@@ -432,11 +468,35 @@ def _judge_services(
     return services
 
 
+def _langsmith_client(on_upload_error: UploadErrorCallback) -> UploadClient:
+    from langsmith import Client
+
+    # `Client` has narrower signatures than the protocol (as in scripts.sync_golden,
+    # which types it `Any`); the method names are checked by the tests.
+    return cast(UploadClient, Client(tracing_error_callback=on_upload_error))
+
+
+def _langsmith_aevaluate() -> AevaluateFn:
+    from langsmith import aevaluate
+
+    return aevaluate
+
+
+def _upload_services() -> UploadServices:
+    """The real LangSmith collaborators of `upload`; nothing is created until used."""
+    return UploadServices(
+        client_factory=_langsmith_client,
+        aevaluate_factory=_langsmith_aevaluate,
+        git=run_git,
+    )
+
+
 def _dispatch(
     args: argparse.Namespace,
     services: GenerationServices,
     judge_services: JudgeServices | None = None,
     support_services: SupportServices | None = None,
+    upload_services: UploadServices | None = None,
 ) -> list[str]:
     """Run the chosen command; returns the lines to print."""
     if args.command == "generate":
@@ -552,6 +612,21 @@ def _dispatch(
             )
         )
         return _report_lines(render_support(support), args.out)
+    if args.command == "upload":
+        return asyncio.run(
+            upload_command(
+                UploadOptions(
+                    run=args.run,
+                    judge_model=args.judge_model,
+                    golden_path=Path(args.golden),
+                    papers_dir=Path(args.papers_dir),
+                    gen_runs_dir=Path(args.gen_runs_dir),
+                    judgements_dir=Path(args.judgements_dir),
+                    dataset_name=args.dataset,
+                ),
+                upload_services or _upload_services(),
+            )
+        )
     raise AssertionError(f"unhandled command {args.command!r}")
 
 
@@ -561,6 +636,7 @@ def main(
     services: GenerationServices | None = None,
     judge_services: JudgeServices | None = None,
     support_services: SupportServices | None = None,
+    upload_services: UploadServices | None = None,
     load_env: Callable[[], object] = dotenv.load_dotenv,
 ) -> int:
     """CLI entry point; returns the process exit code. Collaborators are injectable."""
@@ -573,6 +649,7 @@ def main(
             services or GenerationServices(),
             judge_services,
             support_services,
+            upload_services,
         )
     except CLI_ERRORS as exc:
         logger.error("%s", exc)

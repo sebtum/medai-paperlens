@@ -224,6 +224,27 @@ def git_short_hash(run_git: GitRunner) -> str:
     return short
 
 
+@dataclass(frozen=True)
+class CommittedGolden:
+    """A golden file that passed every local check: what `sync_golden` needs."""
+
+    entries: list[GoldenEntry]
+    sha256: str
+    git_hash: str
+
+
+def prepare_committed_golden(
+    golden_path: Path | str, papers_dir: Path | str, run_git: GitRunner
+) -> CommittedGolden:
+    """The checks of `scripts.sync_golden`, in its order; no LangSmith call.
+
+    Raises `SyncError` for an uncommitted, empty or invalid file, or a git failure.
+    """
+    ensure_golden_committed(golden_path, run_git)
+    entries, sha256 = prepare_golden(golden_path, papers_dir)
+    return CommittedGolden(entries, sha256, git_short_hash(run_git))
+
+
 def _is_up_to_date(
     existing: Mapping[str, Any], wanted_ids: Iterable[str], sha256: str
 ) -> bool:
