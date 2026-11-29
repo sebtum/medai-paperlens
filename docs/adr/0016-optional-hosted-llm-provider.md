@@ -110,3 +110,11 @@ Negative:
 - The default `GEMINI_MODEL` is now `gemini-3.5-flash-lite`. `gemini-2.5-flash` is deprecated: from 2026-12-01 Google routes its calls to `gemini-3.5-flash-lite`.
 - Why flash-lite and not Flash: on the owner's free tier (AI Studio dashboard, 2026-11-21) `gemini-3.8-flash` and `gemini-3.6-flash` allow 20 calls a day, flash-lite models allow 500 a day and 15 a minute. `GEMINI_MODEL` can still name a Flash model.
 - `GeminiClient` also implements `generate_structured` (JSON schema output) and passes `temperature` through. Gemini is used as the answer judge in Phase 11; that role is recorded in its own ADR (judge model, rubric and calibration).
+
+## Amendment (Phase 11, 2026-11-29): Gemini as answer judge
+
+Gemini now has a second job besides being an opt-in answer provider: it scores answers in the evaluation. The app does not call the judge.
+
+- Details: model `gemini-3.5-flash-lite`, fixed rubric, checked only against Claude's ratings; no human rater. See [ADR-0029](0029-answer-judge.md) (answer judge).
+- Details: the judge sends the question, the evidence (public paper text) and the answer to Google. The free-tier data-use warning under "Consequences" applies to it too.
+- Details: with `LLM_PROVIDER=gemini`, Gemini still does both the rewrite and the answer step. The new setting `OLLAMA_ANSWER_MODEL` is ignored then. See [ADR-0032](0032-occ-answer-model.md) (answer model).

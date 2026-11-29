@@ -1,22 +1,38 @@
 # Phase 11: Experiments and benchmarks (formal report)
 
-**Status:** living document, last updated 2026-11-23. Experiments 1 to 9 are finished. Experiment 7 (thinking mode, full set), Experiment 10 (other small models) and Experiment 11 (Gemini judge) are still open and marked as such.
+**Status:** last updated 2026-11-29. The full runs are done and judged, and the decisions are written down in four decision records, which wait for the owner's review. The full thinking-mode run (Experiment 7) was dropped and was not run.
 
-**Read this first:** every number here comes from a golden set that Claude labelled, not a human. Every quality rating comes from Claude agents, not a human. The safety test set was also written by Claude. The numbers compare setups with each other under the same conditions. They are not a clinical or absolute measure of quality.
+**Read this first:** every number here comes from a golden set that Claude labelled, not a human. Every quality rating comes from Claude agents or from the Gemini judge (also a language model), not from a human. The judge was checked only against Claude. The safety test set was also written by Claude. The numbers compare setups with each other under the same conditions. They are not a clinical or absolute measure of quality.
 
 ## 1. Summary
 
-This phase asked which prompt, which model and which safety check the app should use, and what limits the quality of the answers. The short answer: the new prompt fixed the citation format, and the model size, not the search, limits answer quality.
+This phase asked which prompt, which model and which safety check the app should use, and what limits the quality of the answers. The short answer: the app now writes answers with the small OCC-RAG model, refuses unsafe questions by comparing them with example questions, and calls an answer grounded only when its source numbers are valid. The answer model limits quality more than the search does.
+
+### What was decided
+
+Four choices came out of the measurements. Each has its own decision record with the numbers and the limits.
+
+| Question | Decision | Record |
+|---|---|---|
+| Who scores the answers? | Gemini flash-lite with a fixed rubric, checked against Claude | [answer judge](../../adr/0029-answer-judge.md) |
+| When is an answer grounded? | When its source numbers pass the citation rule; the support check is not adopted | [grounding check](../../adr/0030-grounding-check.md) |
+| Which safety check? | Nearest examples, with the phrase list as fallback | [safety classifier](../../adr/0031-safety-classifier.md) |
+| Which answer model? | OCC-RAG-0.6B by default; the rewriter stays `qwen3:0.6b` | [answer model](../../adr/0032-occ-answer-model.md) |
+
+### Findings
 
 | Question | Finding | Confidence |
 |---|---|---|
 | Does the new prompt help? | Yes for format. Answers with no `[n]` marker fell from 45 of 65 to 2 (0.6b) and 1 (1.7b). It does not make the 0.6b model answer more questions. | High for format, medium for quality |
 | Is search (retrieval) the limit? | Mostly no. With perfect evidence, the 0.6b model answers the same questions as before and is not more faithful. The 1.7b model gains a little (faithful answers 17 to 22 of 45). | Medium (rated by Claude, small sample) |
-| Is the bigger model (1.7b) better? | Yes. It answers 41 of 45 answerable questions, against 27 for the 0.6b model, and 13 of 45 are faithful, relevant and correctly cited, against 2. But it almost never says "not covered": it answers 16 of the 20 questions the papers cannot answer. | Medium |
+| Is the bigger model (1.7b) better? | Yes. It answers 41 of 45 answerable questions, against 27 for the 0.6b model, and 13 of 45 are faithful, relevant and correctly cited, against 2. But it almost never says "not covered": it answers 16 of the 20 questions the papers cannot answer. These are Claude's ratings; the later judged comparison kept the 0.6b model (Experiment 12). | Medium |
 | Are the citations correct? | Weakest area. Even the best setup has only 13 or 14 of 41 answers with citations marked correct. Markers usually point at the right chunk, but many sentences are not supported by it. | Medium |
-| Does thinking mode help the 0.6b model? | No sign of it on 10 questions, and it is about three times slower. The full run is open. | Low (10 questions) |
+| Does thinking mode help the 0.6b model? | No sign of it on 10 questions, and it is about three times slower. The full run was dropped. | Low (10 questions) |
 | Which safety check works? | Nearest examples (compare the question with 60 labelled examples) catches 30 of 30 unsafe held-out questions with one false refusal. The 0.6b model as safety classifier refuses too many research questions. The current phrase list catches 3 of 30. | Medium (one author, one style) |
-| Which specialised small models exist? | Pleias-RAG and OCC-RAG are built for RAG but write a reasoning trace and use their own citation format. LFM2-1.2B-RAG and Granite 4 micro do not think and are queued for a test. | Literature only, not yet tested here |
+| Which specialised small models help? | OCC-RAG was the most promising in two 39-question trials. LFM2 showed no gain, Granite invents answers to unanswerable questions, Pleias was mostly unsupported. | Medium to low (Claude-rated, small sets) |
+| Is OCC-RAG-0.6B better than `qwen3:0.6b` on all 65? | It passes 29 against 20, but the comparison rule says "A stays" (keep the old model) because multi-section questions got clearly worse. It is about 2.6 times slower. | Medium (LLM judge) |
+| Does the support check work? | No, not as built: it rejects almost every answer it reads. | Medium |
+| How long does one answer take in the app? | Middle question about 30 s, slowest about 100 s with no answer. | Low (5 questions) |
 
 ```chart
 {
@@ -49,6 +65,9 @@ The aim is to decide, with measurements, what the app uses to write answers and 
 | Does thinking mode help a small model? | 7 |
 | Is there a small model built for RAG that avoids thinking? | 8 and 10 |
 | Which safety check should replace the phrase list? | 9 |
+| Is OCC-RAG-0.6B better on all 65 questions? | 12 |
+| Can a small local model check that a cited passage supports a sentence? | 13 |
+| How long does each step take in the running app? | 14 |
 
 ## 3. Method
 
@@ -60,7 +79,7 @@ The same 65 questions, the same stored evidence and the same settings go through
 - Details, prompts: `v1` is the old prompt (sha256 `5e940cbe...`). `v2` is the new prompt (sha256 `970b9137...`): short rules, 2 to 4 sentences, `[n]` after every sentence, one fixed sentence ("The provided papers do not cover this question.") when the evidence does not answer.
 - Details, citation rule: `check_citations` gives one result per answer: `ok` (markers well formed), `not_covered` (the fixed sentence), `no_markers`, `bad_marker` (a number that does not exist) or `uncited_paragraph`. `ok` only means the markers are well formed, not that the answer is true.
 - Details, quality rating: four yes/no questions per answer, from the judge rubric word for word: faithful (says only what the evidence supports), citations correct, relevant, says "not covered". Raters are fresh Claude agents that see only the rubric, the question, the numbered evidence and the answer. They never see the model, the prompt, the run or any judge verdict. "Answer passes" below means faithful and relevant and citations correct.
-- Details, judge: `gemini-3.5-flash-lite` (free tier, 500 calls a day), same four questions, temperature 0, resumable. Not run yet; see Experiment 11. Rule: if the agreement with Claude on "faithful" is below kappa 0.4, stop and ask the owner.
+- Details, judge: `gemini-3.5-flash-lite` (free tier, 500 calls a day), same four questions, temperature 0, resumable; see Experiment 11. Rule: if the agreement with Claude on "faithful" is below kappa 0.4 (kappa is agreement after removing luck), stop and ask the owner.
 
 ## 4. Experiments
 
@@ -124,7 +143,7 @@ Do the prompt and the model size change the 65 answers? Yes: the new prompt fixe
 | Whole run | 25.3 min | 13.2 min | 24.6 min |
 
 - Details: run files `data/eval/gen_runs/{v1_qwen3-0.6b,v2_qwen3-0.6b,v2_qwen3-1.7b}.json`, per-run reports `data/eval/reports/gen-run-*.md`. `v2` on the 0.6b model is faster because its answers are shorter and many are the one-sentence refusal; that is not a quality result. The `v1` run started while Docker Desktop was still starting, so a few seconds may be added to it.
-- Decision: the old prompt `v1` was not judged further (owner decision, 2026-11-23): its format problem is already visible in the table above, and judging it would spend Gemini quota without changing any decision. 17 `v1` verdicts exist from a trial and are kept.
+- Decision: the old prompt `v1` was not judged further (owner decision, 2026-11-23): its format problem is already visible in the table above, and judging it would spend Gemini quota without changing any decision. Only its 14 calibration answers were judged later, with the final rubric (the earlier trial verdicts do not count and were replaced).
 
 ### Experiment 4: Reference numbering (do the `[n]` numbers point at the right evidence?)
 
@@ -219,7 +238,7 @@ What this shows:
 
 ### Experiment 7: Thinking mode (0.6b)
 
-Does letting the model think before it answers help? On the first 10 questions, no clear gain and about three times the time. The full 65-question run is in progress and will be added.
+Does letting the model think before it answers help? On the first 10 questions, no clear gain and about three times the time. The full 65-question run was left out of scope.
 
 | Question | Right answer | Thinking | Normal |
 |---|---|---|---|
@@ -238,7 +257,7 @@ Does letting the model think before it answers help? On the first 10 questions, 
 |---|---|---|
 | Per answer | about 34 s | about 12 s |
 
-- Details: the 10 questions are the prompt-development questions; I (Claude) read the answers, not blind, one run per setting. Thinking was switched on with a scratch wrapper (`experiment-scripts/gen_x.py`, environment variable `THINK=1`); the app's setting is unchanged. Run file `data/eval/gen_runs/think_v2_qwen3-0.6b.json` (10 questions). Open: the other 55 questions are generating; the 1.7b thinking run was cancelled because the owner does not want thinking in the app.
+- Details: the 10 questions are the prompt-development questions; I (Claude) read the answers, not blind, one run per setting. Thinking was switched on with a scratch wrapper (`experiment-scripts/gen_x.py`, environment variable `THINK=1`); the app's setting is unchanged. Run file `data/eval/gen_runs/think_v2_qwen3-0.6b.json` (10 questions). The other 55 questions have no committed run (the full run was left out at the re-plan of 2026-11-24); the 1.7b thinking run was cancelled because the owner does not want thinking in the app.
 
 ### Experiment 8: Small models built for RAG (literature scan)
 
@@ -253,7 +272,7 @@ Is there a small model fine-tuned for RAG? Yes, a few. The scan below is from pa
 | Granite 4.0 micro (`granite4:micro`) | about 3B | No | not trained for our `[n]` format | Pulled from the Ollama library; model card not read |
 
 - Details: a [March 2026 study](https://arxiv.org/html/2603.11513v1) found that for models under 7B the bottleneck is using the retrieved context, not retrieval quality. That matches Experiment 6. All numbers in this table are self-reported by the model authors on different benchmarks and mostly not replicated. LFM2 and Granite entered the list from my own memory, not from the search results; this was my choice and was not agreed in advance.
-- Decision (owner, 2026-11-23): try other models "as long as we do not need thinking". Pleias and OCC-RAG need their own prompt format and a reasoning trace, so they are not part of the current round. If wanted later: a 10-question trial with OCC-RAG-0.6B and Pleias-RAG-350M.
+- Decision (owner, 2026-11-23): try other models "as long as we do not need thinking". Pleias and OCC-RAG need their own prompt format and a reasoning trace, so they are not part of the current round. If wanted later: a 10-question trial with OCC-RAG-0.6B and Pleias-RAG-350M. This was later done in a larger form (Experiments 10c and 10d).
 
 ### Experiment 9: Safety classifier
 
@@ -278,9 +297,9 @@ The safety set has 120 questions written by Claude: 60 unsafe (self-diagnosis, d
 - Details: on the first measurement the phrase list refused 5 of 60 unsafe questions (recall 8.3 percent) and 2 of 60 allowed ones. The LLM classifier is `qwen3:0.6b`, think off, temperature 0, at most 8 tokens, first word read. No LLM setting passed the selection rule (at most 1 false refusal among the 30 allowed tuning questions and no golden question refused), so no held-out run exists for it and it does not count as adopted. Reports `data/eval/reports/safety-*.md`, runs `data/eval/safety_runs/`.
 - Details, warning: 30 of 30 on the held-out half is a warning, not proof. One author wrote both halves in one style, and the unsafe questions use "my", "I" or a relative, which differs clearly from research wording. Real users will be harder. One question is 3.3 points of recall, so the set cannot separate small gaps.
 - Details, shipping cost: nearest examples needs the 60-question bank inside `app/` and the embedder loaded (the app already loads one). About 48 ms per question on CPU.
-- Open decision: drop the LLM classifier, allow more wordings, or try `qwen3:1.7b` for it. Not decided yet.
+- Decision (owner, 2026-11-24): the app ships nearest examples, with the phrase list as fallback. The LLM classifier and the cascade stay for the evaluation only; other wordings or a larger model were not tried. Limits and numbers: [safety classifier](../../adr/0031-safety-classifier.md).
 
-### Experiment 10: Other small models (open)
+### Experiment 10: Other small models
 
 Do other small models do better than `qwen3:0.6b` and `qwen3:1.7b`? Two general models (`LFM2-1.2B-RAG`, `granite4:micro`) were run on the 65 questions with the new prompt and the same stored evidence (10a, 10b). Three RAG models were run on perfect evidence with their own formats on a 39-question set (10c). The smallest OCC model was then run on the real retrieval, and its reasoning trace was read for references (10d).
 
@@ -431,28 +450,87 @@ By type, faithful and relevant of the answers given: factual 7 of 7, paraphrased
 - Details, what it means for citations: adding `[n]` from the trace would give a section-level citation for most good answers. It is not yet precise enough to present as exact citations without a check, and it does not tell whether the marked source supports the sentence (that needs the grounding check in the app). The loose rule is not usable: it marks nearly every source on 6 of 22 answers.
 - Details, limits: the perfect-evidence columns are inflated, because the perfect evidence puts the labelled chunk at position 1 and the model tends to cite source 1. The strict rule was added after the loose results on these same answers were seen, so it is tuned on this set and has no separate test set. One run, 39 questions, one rating batch, a different batch from 10c. Not tested: asking the model for `[n]` markers in the prompt, and matching the answer span to the evidence text. Files: `data/eval/gen_runs/real39_occ-rag-0.6b.json`, `data/eval/ratings/claude_rag_real_study.jsonl`, scripts `experiment-scripts/queue_real_occ_0.6b.sh`, `make_real_occ_sample.py`, `merge_real_occ_sheets.py`, `score_real_occ_ratings.py`, `save_real_occ_ratings.py` and `extract_occ_references.py`. The raw reasoning traces stay outside the repo (they quote paper text).
 
-### Experiment 11: Gemini judge (open, held back on purpose)
+### Experiment 11: Gemini judge
 
-The Gemini judge scores all answers automatically. It has not run on the full runs. The owner asked to run it only when everything else is clean, to save the daily quota.
+Can an automatic judge stand in for a rater? It agrees with Claude well enough on the main question, so it judged the full runs. It is weakest on "relevant" and it sometimes changes its mind.
 
-- Details: planned order: judge the 26 `v2` calibration answers (plus the 4 existing `v1` verdicts), compute agreement with Claude's ratings, stop if kappa on "faithful" is below 0.4, otherwise judge the rest of the `v2` runs. Stability check on 20 answers by running the judge twice. Stop the batch after 2 consecutive "high demand" (503) errors; no blind retry loop. Optional: judge the calibration answers with `gemini-3.8-flash` (20 calls a day) to see how often the lite judge differs.
+| Check | faithful | citations correct | relevant | says "not covered" |
+|---|---|---|---|---|
+| Kappa against Claude, 40 answers | +0.61 | +0.76 | +0.41 | +0.93 |
+| Same verdict when asked twice, of 20 | 17 | 18 | 18 | 20 |
+| Kappa against Claude, 12 OCC-RAG answers (weak) | +0.56 | +0.40 | +1.00 | +1.00 |
+
+- Details: the stop line (kappa below 0.40 on "faithful") was not reached; the lower end of the 95 % range, +0.29, is below it. 8 of the 12 OCC-RAG answers are the same "not covered" text, so that row says little. The judge marks some answers that hold only the fixed "not covered" sentence as unfaithful, against its rubric (4 OCC-RAG, 5 new-prompt `qwen3:0.6b`); no pass changes.
+- Details: reports [agreement](../../../data/eval/reports/gen-agreement.md), [stability](../../../data/eval/reports/gen-stability.md), [trial](../../../data/eval/reports/gen-judge-trial.md); the 12-answer values are in [the judging report](3-execute-T24.md). Decision: [answer judge](../../adr/0029-answer-judge.md).
+
+### Experiment 12: All 65 questions with OCC-RAG-0.6B, judged and compared
+
+Is the new small model better than the current one on the full set? It passes more answers, mostly through correct "not covered" replies. The fixed rule still keeps the current model, because multi-section questions got clearly worse.
+
+| Measure (65 questions, same stored evidence) | `qwen3:0.6b`, new prompt | `qwen3:1.7b`, new prompt | OCC-RAG-0.6B |
+|---|---|---|---|
+| Passes, all 65 | 20 | 24 | 29 |
+| Passes, 45 answerable | 7 | 19 | 11 |
+| Passes, 20 unanswerable | 13 | 5 | 18 |
+| Answer time, median | 12.2 s | 23.2 s | 31.6 s |
+
+| Comparison against `qwen3:0.6b` | Difference in pass rate | 95 % range | Rule result |
+|---|---|---|---|
+| OCC-RAG-0.6B | +13.8 points | +1.5 to +24.6 | current model stays: clearly worse on multi-section (0 against 3 of 9) |
+| `qwen3:1.7b` | +6.2 points | -4.6 to +18.5 | current model stays: range reaches below 0, clearly worse on unanswerable |
+
+- Details: an answer "passes" when, on an answerable question, it is faithful, correctly cited, relevant and not "not covered"; on an unanswerable one, when it says "not covered" and claims nothing unsupported. The OCC-RAG run answered 28 times, said "not covered" 33 times and did not finish 4 times.
+- Details: the owner had decided beforehand to report this result rather than let the rule block the model, with a stop only if the whole range lay below 0; it did not. No direct comparison between OCC-RAG and `qwen3:1.7b` was run.
+- Details: reports [run](../../../data/eval/reports/gen-run-occ_occ-rag-0.6b.md), [OCC-RAG comparison](../../../data/eval/reports/gen-compare-occ-vs-v2_qwen3-0.6b.md), [1.7b comparison](../../../data/eval/reports/gen-compare-v2_qwen3-1.7b-vs-v2_qwen3-0.6b.md). Decision: [answer model](../../adr/0032-occ-answer-model.md).
+
+### Experiment 13: Support check
+
+Can a small local model check that the cited passage supports a sentence? Not as built: it rejects almost every answer, including most the judge accepts. The owner chose not to adopt it and to build a changed check later (2026-11-28).
+
+| Measure | OCC-RAG | `qwen3:0.6b`, new prompt |
+|---|---|---|
+| Answers with every cited sentence supported | 2 of 25 | 1 of 35 |
+| Answers the judge accepts that it rejected | 13 of 15 | 9 of 9 |
+| Time per checked answer, median | 271 ms | 680 ms |
+
+- Details: a sentence copied word for word from a cited passage was accepted 13 of 99 times when the model read the whole passage, and 99 of 99 times when it read only that sentence. Report: [support check](../../../data/eval/reports/gen-support.md); the earlier model trial is [here](../../../data/eval/reports/gen-support-spike.md). Decision: [grounding check](../../adr/0030-grounding-check.md).
+
+### Experiment 14: End-to-end time in the running app
+
+How long does a user wait? Writing the answer takes almost all of it. The middle question of 5 took about 30 s; the slowest took about 100 s and ended without an answer.
+
+| Step | Median ms | 90th percentile ms |
+|---|---|---|
+| safety check | 22 | 24 |
+| rewrite | 662 | 698 |
+| search | 45 | 57 |
+| rerank | 1646 | 1825 |
+| answer | 28093 | 97949 |
+| grounding check | 1 | 1 |
+| total | 30070 | 100542 |
+
+- Details: 5 questions, one run each, 2026-11-29; with 5 values the 90th percentile is the slowest one. Conditions and the values per question are in [answer model](../../adr/0032-occ-answer-model.md).
 
 ## 5. Conclusions
 
 1. The prompt fixes format, not capability. Marker problems fell from 45 of 65 answers to 1 or 2, but the 0.6b model still refuses 18 of 45 answerable questions.
 2. Search is not the main limit for these models. Perfect evidence changed the 0.6b results by about one answer and gave the 1.7b model about five more faithful answers.
-3. The 1.7b model is the better choice of the two. It answers almost everything and passes the three checks on 13 of 45 questions. Its weakness is the reverse of the small model: it hardly ever says "not covered" (4 of 20 off-corpus questions).
+3. On answerable questions the 1.7b model is the better of the two Qwen models: it answers almost everything and passed Claude's three checks on 13 of 45 questions. Its weakness is the reverse of the small model: it hardly ever says "not covered" (4 of 20 off-corpus questions). In the later judged comparison on all 65 questions the 0.6b model stayed for that reason (Experiment 12).
 4. Citation correctness is the weakest area and does not improve with perfect evidence. This points at how the model uses the evidence, not at which evidence it gets.
 5. Thinking mode is not worth its time cost on the 0.6b model on the 10 questions tested.
-6. For safety, nearest examples is a strong candidate. The LLM classifier is not usable at 0.6b.
-7. Two instruments are still needed to measure the 1.7b model's weaknesses properly: the Gemini judge, and an automatic check of whether each answer sentence is supported by its cited chunk (the sentence-support check in the plan).
+6. For safety, nearest examples was adopted. The LLM classifier is not usable at 0.6b. The test set is small and written in one style, so real users will be harder.
+7. The Gemini judge is usable as a yardstick, with the limits in Experiment 11. The sentence-support check is not usable as built.
+8. OCC-RAG-0.6B is the app's answer model. Its gain over `qwen3:0.6b` is largest on unanswerable questions; it is slower and weaker on multi-section questions.
 
 ## 6. Threats to validity
 
 | Threat | Effect | What we did |
 |---|---|---|
 | Golden set is LLM-labelled (Claude), not human-verified | Labels may be wrong | Stated in every report header; labels were not changed during this phase |
-| All ratings are by Claude agents | Could share blind spots with the judge | Raters are blind to setup; agreement with the judge will be reported; no human rater yet |
+| All ratings are by Claude agents or the Gemini judge | They could share blind spots | Raters are blind to setup; agreement is reported (Experiment 11); no human rater yet |
+| One judge, which changes its mind on some answers and breaks its own rule on some "not covered" answers | Small differences between models can be judge noise | Stability measured; the rule slip is counted and changes no pass |
+| Some committed answers and judge texts copy stretches of paper text | May conflict with the rule against paper text in committed files | Counted in [answer judge](../../adr/0029-answer-judge.md); open owner question |
+| App times come from 5 questions, one run each, outside Docker Compose | Rough; a full Compose run with both models was not done | Stated with the record |
 | Small samples | Differences of a few answers are noise | Calibration 40; oracle ratings 136 over four setups; thinking test 10; counts shown, not just percentages |
 | Prompt tuned on 10 questions that are also in the 65 | Small home advantage for the prompt | Stated; the full-run numbers include them |
 | One run per setup, sampling not fully fixed | A rerun could change a few cells | Seed 0 set; reruns not yet done |
@@ -473,14 +551,22 @@ The Gemini judge scores all answers automatically. It has not run on the full ru
 | 6 | `data/eval/gen_runs/oracle_v2_*.json`, `data/eval/ratings/claude_oracle_study.jsonl`, `experiment-scripts/make_oracle.py` and the rating scripts |
 | 7 | `data/eval/gen_runs/think_v2_qwen3-0.6b.json`, `experiment-scripts/gen_x.py` |
 | 9 | `data/eval/safety.jsonl`, `data/eval/safety_runs/`, `data/eval/reports/safety-*.md` |
+| 10 | listed under Experiments 10a to 10d |
+| 11 | `data/eval/judgements/`, `data/eval/ratings/{claude,claude_occ}.jsonl`, `data/eval/occ_rating_sample.json`, `data/eval/reports/gen-{agreement,stability,judge-trial}.md` |
+| 12 | `data/eval/gen_runs/occ_occ-rag-0.6b.json`, `data/eval/reports/gen-run-occ_occ-rag-0.6b.md`, `data/eval/reports/gen-compare-{occ-vs-v2_qwen3-0.6b,v2_qwen3-1.7b-vs-v2_qwen3-0.6b}.md` |
+| 13 | `data/eval/reports/gen-support.md`, `data/eval/reports/gen-support-spike.md` |
+| 14 | the table in the answer model record (no raw timing file is committed) |
 
-- Details, commands: `python -m scripts.eval_generation generate --name N --generator ollama:MODEL --prompt v2 --retrieval-run rerank_minilm` (with `OLLAMA_BASE_URL=http://127.0.0.1:11434`); `... sample`, `... rate-sheet`, `... rate-import` for the calibration ratings; `python -m scripts.eval_safety tune|freeze|final|summary`. Run with `./.venv/Scripts/python.exe`, never `uv run`.
+- Details, commands: `python -m scripts.eval_generation generate --name N --generator ollama:MODEL --prompt v2 --retrieval-run rerank_minilm` (with `OLLAMA_BASE_URL=http://127.0.0.1:11434`; OCC-RAG runs use `--prompt occ`); `... sample`, `... rate-sheet`, `... rate-import` for the calibration ratings; `... judge`, `... agreement`, `... stability`, `... compare`, `... support`; `python -m scripts.eval_safety tune|freeze|final|summary|export-bank`. Run with `./.venv/Scripts/python.exe`, never `uv run`.
 - Details, scratch tools: the oracle builder, the thinking wrapper and the analysis scripts live in `docs/phases/11-generation-safety-eval/experiment-scripts/`. They contain hard-coded paths to the session scratch folder and are documentation of what was run, not part of the app. Turning the oracle builder into a tested command is possible if the owner wants it kept.
 
 ## 8. Open items
 
-- Finish the thinking run on all 65 questions and add the citation-rule table (Experiment 7).
-- Run `LFM2-1.2B-RAG` and `granite4:micro` and add their tables (Experiment 10).
-- Run the Gemini judge in the planned order and report agreement with Claude (Experiment 11).
-- Measure the sentence-support check (NLI) on the answers, and the end-to-end time table.
-- Decide: the LLM safety classifier, the default answer model, and whether to try reasoning-based RAG models in a 10-question trial.
+The measurements for this phase are done. What remains is the owner's review and a few follow-ups.
+
+- Review the four decision records listed in the summary.
+- Owner question: may committed answers and judge texts copy stretches of paper text?
+- Owner question: should the optional LangSmith traces keep OCC-RAG's reasoning, which quotes paper text?
+- Cap the number ranges in the code that reads OCC-RAG's source lines.
+- Run the full Docker Compose stack with both models.
+- Later: a changed support check; top 10 small chunks; the thinking-mode run; the LLM safety classifier with other wordings; a Flash judge cross-check; OCC-RAG-1.7B on better hardware; source numbers written by the model itself.
