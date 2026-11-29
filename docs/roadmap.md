@@ -84,7 +84,7 @@ Waiting for the owner:
   [ADR-0031](adr/0031-safety-classifier.md) (safety classifier) and
   [ADR-0032](adr/0032-occ-answer-model.md) (answer model).
 - LangSmith tracing, when switched on, records the whole OCC-RAG output, including
-  reasoning that quotes paper text. Keep it and state it (the README does), or remove
+  reasoning that quotes paper text. Keep it and state it (`docs/api.md` does), or remove
   it from the trace.
 - A real upload also sends git details (commit author name and email, remote address,
   branch). Decide whether that is acceptable before running it.
@@ -110,11 +110,11 @@ Open follow-ups. None is in a plan or budget yet.
 | Judge marks some answers that hold only the "not covered" sentence as unfaithful, against its rubric | 4 OCC-RAG and 5 `qwen3:0.6b` answers; no pass changes. Stated in the answer judge record (ADR-0029); the judge is unchanged |
 | Cap number ranges in the OCC-RAG source-line reader | A line such as "1-100000000" in live model output would use a lot of memory. A cap changes no result. Small |
 | Start script: do not stop when a download fails but the models are present | It now depends on two download sites. Small |
-| Check the missing-key error of `upload` with an empty key value | `.env` is loaded, so only unsetting the variable would upload for real. The README shows the safe command |
+| Check the missing-key error of `upload` with an empty key value | `.env` is loaded, so only unsetting the variable would upload for real. `docs/evaluation.md` shows the safe command |
 
 Settled in Phase 11: Ollama's prompt cache. Compose turns it off by default; a host
 Ollama needs `LLAMA_ARG_CACHE_RAM=0` in the operating system and, separately, the
-answer model pulled (see the README).
+answer model pulled (see `docs/setup.md`).
 
 ### Phase 9 findings that feed Phase 10
 
