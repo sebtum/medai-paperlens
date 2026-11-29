@@ -60,7 +60,7 @@ A second language model (Gemini) scores each answer. It was first checked agains
 | Correct "not covered" on the 20 others | 13 | 18 |
 | Median answer time | 12.2 s | 31.6 s |
 
-This one is a deliberate trade-off. The decision rule said to keep the old model, because questions that span several sections got clearly worse (3 of 9 passes down to 0). The new model shipped anyway for its better refusals and faithfulness, and the override is written down with its costs ([answer model record](docs/adr/0032-occ-answer-model.md), proposed).
+This one is a deliberate trade-off. The decision rule said to keep the old model, because questions that span several sections got clearly worse (3 of 9 passes down to 0). It shipped anyway: before the run, the agreed stop condition was only "clearly worse overall", and it was better overall. The override is written down with its costs ([answer model record](docs/adr/0032-occ-answer-model.md), proposed).
 
 ### What measurement ruled out
 
