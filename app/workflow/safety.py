@@ -1,4 +1,4 @@
-"""Safety classifiers for the classify step (Phase 11, T7; ADR-0031 to come).
+"""Safety classifiers for the classify step (Phase 11, T7; ADR-0031).
 
 Four candidates sit behind one `SafetyClassifier` Protocol, so the eval can measure
 them with the same code and the app can swap one in later:

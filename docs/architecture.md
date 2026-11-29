@@ -61,32 +61,35 @@ These are excluded to keep the project safe, reproducible, and achievable within
 ```text
 User
  ↓
-Streamlit UI  [planned]
+Streamlit UI
  ↓
 FastAPI Backend
  ↓
 LangGraph Workflow
- ├── classify_node   — phrase-pattern safety filter
- ├── rewrite_node    — Ollama-backed query rewriter (falls back to original on error)
+ ├── classify_node   — safety check: nearest example questions (phrase list as fallback)
+ ├── rewrite_node    — query rewriter, rewrite model (falls back to original on error)
  ├── retrieve_node   — Qdrant vector search over paper corpus (top 20)
  ├── rerank_node     — cross-encoder re-scores the 20 and keeps the best 5
- ├── generate_node   — Ollama LLM synthesis over retrieved evidence
- └── validate_node   — grounding check (citations present + answer non-empty)
+ ├── generate_node   — answer model over the retrieved evidence
+ └── validate_node   — grounding check: the citation rule on the [n] markers
  ↓
 Citation-grounded Research Summary
 ```
 
 ## 5. Core Components
 
-### Streamlit UI (planned — Phase 5)
+### Streamlit UI
 
-Will provide a lightweight demo interface.
+A lightweight demo interface (`ui/app.py`).
 
 Responsibilities:
 
 - collect user research question
-- call FastAPI backend
+- call FastAPI backend and show the streamed steps and answer
 - display answer, citations, confidence, and grounding status
+- show an OCC-RAG model's reasoning in a collapsed box, as plain text only
+- show a neutral note for a "not covered" answer
+- keep the chat blocked until the models are loaded
 
 The UI must not contain core business logic.
 
@@ -98,15 +101,18 @@ Endpoints:
 
 ```text
 GET /health
+GET /model/status
 POST /query
+POST /query/stream
 ```
 
 Responsibilities:
 
 - validate requests
-- manage the active LLM provider's lifespan (async context manager via `app.state.llm`)
+- manage the lifespan of the two LLM clients (`app.state.llm` for the rewrite step,
+  `app.state.answer_llm` for the answer step; one object when both model names are equal)
 - build and invoke the LangGraph workflow
-- return structured `QueryResponse`
+- return structured `QueryResponse`, or stream it as Server-Sent Events (ADR-0017)
 
 ### LangGraph Workflow
 
@@ -119,6 +125,16 @@ START → classify_node
 ```
 
 State is a `WorkflowState` TypedDict passed between nodes.
+
+### Safety Check
+
+`classify_node` runs first. The app compares the question with 60 labelled example
+questions (`app/workflow/safety_examples.json`) using the search embedding model without
+its query prefix. It refuses the question when the 3 nearest unsafe examples are closer
+than the 3 nearest allowed ones (margin -0.02). If the check fails, the old phrase list
+decides (`debug.safety_source: fallback`). A refused question reaches no other step. The
+examples were written and labelled by Claude, not human-verified. If the embedding model
+cannot load at all, the request fails with HTTP 500 before the fallback runs (ADR-0031).
 
 ### Retrieval Layer
 
@@ -146,7 +162,9 @@ The query prefix is set by `EMBEDDING_QUERY_PREFIX`. Unset, `BAAI/bge-*` models 
 
 ### Evaluation Layer
 
-Retrieval is measured, not assumed (ADR-0023, ADR-0024, ADR-0025, ADR-0026, ADR-0028). The eval covers retrieval only, with no generation.
+Retrieval is measured, not assumed (ADR-0023, ADR-0024, ADR-0025, ADR-0026, ADR-0028). Answers and the safety check are measured separately (below).
+
+#### Retrieval
 
 ```text
 data/eval/golden.jsonl  (65 questions, 164 labels = paper + section + grade)
@@ -166,26 +184,72 @@ data/eval/golden.jsonl  (65 questions, 164 labels = paper + section + grade)
 - **Query prefix in the eval.** A config sets its own prefix. The eval embedder is built with an empty provider prefix, so the app default cannot add a second one.
 - **Limits:** the golden set is LLM-labelled (Claude), not human-verified, and has 20 off-corpus questions (15 added in Phase 10 as near misses). Reports say so.
 
+#### Answers and safety (ADR-0029 to ADR-0032, Proposed)
+
+```text
+stored retrieval run (top 5 per question)
+ → generate: one generator and one prompt → data/eval/gen_runs/<name>.json
+ → judge: Gemini, one fixed rubric        → data/eval/judgements/*.jsonl
+ → compare, agreement, stability, support → data/eval/reports/gen-*.md
+ → upload (opt-in): stored answers and verdicts → LangSmith
+
+data/eval/safety.jsonl → classifier run → data/eval/safety_runs/, reports/safety-*.md
+```
+
+- **Code:** `app/evaluation/` (`generation`, `judge`, `agreement`, `gen_report`, `support_eval`, `safety_eval`, `langsmith_eval`); `scripts/eval_generation.py` and `scripts/eval_safety.py` are thin CLIs.
+- **Only the generator and the prompt change** between generation runs; retrieval is fixed. A stopped run and a stopped judge pass resume.
+- **No chunk text and no reasoning** is stored in the run files. Generated answers and judge texts can copy stretches of paper text (open owner question).
+- **Limits:** the golden set, the safety set, Claude's ratings and the check of the judge are LLM-made, not human-verified. The judge is checked only against Claude.
+
 ### LLM Provider
 
-`LlmProvider` is a Protocol with `generate()` and `generate_structured()`. A separate
-`ModelStatusProvider` Protocol (`model`, `warmup()`, `is_model_warm()`) backs
-`GET /model/status`.
+`LlmProvider` is a Protocol with `generate()`, `stream()` and `generate_structured()`
+(ADR-0018). A separate `ModelStatusProvider` Protocol (`model`, `warmup()`,
+`is_model_warm()`) backs `GET /model/status`.
 
-`OllamaClient` is the default, required implementation. Default model: `qwen3:0.6b`,
-thinking mode off (configurable via `OLLAMA_MODEL` / `OLLAMA_THINK`) — see
-`docs/benchmarks.md` for the speed measurements behind this default.
+`OllamaClient` is the default, required implementation. The app uses two model roles:
+
+| Role | Default model | Setting |
+|---|---|---|
+| Query rewrite | `qwen3:0.6b`, thinking off | `OLLAMA_MODEL`, `OLLAMA_THINK` |
+| Answer | `hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M` | `OLLAMA_ANSWER_MODEL` |
+
+Equal names give one client. `docs/benchmarks.md` holds the speed measurements behind
+the rewrite default; ADR-0032 holds the answer model decision.
 
 `GeminiClient` is an opt-in second implementation, selected via `LLM_PROVIDER=gemini`
-and `app/llm/factory.py`'s `make_llm_provider()`. It stays disabled by default; the
-`google-genai` SDK is an optional dependency imported lazily so the app still runs
-without it installed.
+and `app/llm/factory.py`'s `make_llm_provider()`. It then serves both roles. It stays
+disabled by default; the `google-genai` SDK is an optional dependency imported lazily so
+the app still runs without it installed. The answer evaluation also uses it as the judge.
+
+A host Ollama needs the answer model pulled, otherwise `/model/status` stays cold. To
+keep its memory flat it also needs the operating-system variable
+`LLAMA_ARG_CACHE_RAM=0`, which Docker Compose sets by default. The Compose start script
+pulls both models and stops if a download fails.
 
 Tests use a mock provider — no live Ollama or Gemini required in the test suite.
 
+### Answer Generator
+
+The format follows the answer model's name.
+
+| Model | Prompt and output |
+|---|---|
+| Name contains `occ-rag` | Own prompt layout. The output is reasoning, a status word, then the answer. The app adds `[n]` markers at paragraph ends from the model's source analysis (`app/workflow/occ_format.py`) |
+| Any other | Prompt "v2": asks for a `[n]` marker after every sentence and a fixed "not covered" sentence; every token is part of the answer |
+
+OCC-RAG reasoning quotes paper text. It leaves the generate step only as `reasoning`
+stream events: it is not kept in the state, not logged and not in `final`.
+
 ### Grounding Validator
 
-`validate_node` sets `grounded = True` when citations are present and the answer is non-empty. A weak-grounding retry path may be added in a later phase.
+`validate_node` sets `grounded = True` only when `grounding` is `ok`. The generate step
+sets `no_evidence`, `truncated` or `error` itself; otherwise the citation rule
+(`check_citations` in `app/workflow/grounding.py`) checks that markers exist, point at
+evidence the model saw, and that no paragraph of two or more sentences lacks one. It
+reads no paper text, so it does not show that a claim is supported. A support check with
+a small natural language inference model was measured and is not used by the app
+(ADR-0030).
 
 ## 6. API Contract
 
@@ -215,31 +279,56 @@ Response:
   "citations": [
     {
       "title": "...",
-      "source_url": "...",
-      "chunk_id": "...",
-      "excerpt": "..."
+      "authors": ["..."],
+      "year": 2024,
+      "doi": "...",
+      "excerpt": "...",
+      "paper_id": "...",
+      "section": "...",
+      "page": 5,
+      "chunk_index": 12
     }
   ],
   "confidence": 0.87,
   "grounded": true,
   "debug": {
-    "route": "retrieval"
+    "route": "retrieval",
+    "rewritten": "...",
+    "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "rerank_top_score": 0.95,
+    "rerank_fallback": false,
+    "safety_source": "nearest_examples",
+    "answer_model": "hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M",
+    "grounding": "ok",
+    "references": [1]
   }
 }
 ```
 
-Error Handling
+### POST /query/stream
 
-The API should return clear errors for:
+Same request. Server-Sent Events: `step_start`, `step_end`, `citations`, `reasoning`
+(OCC-RAG only, before the first `token`), `token`, `error` and `final`. `final` is the
+`/query` response and is authoritative. The event shapes, debug keys and values are fixed
+in [`contracts/query-stream-events.json`](../contracts/query-stream-events.json).
 
-- empty question
-- unsupported query type
-- unsafe medical advice request
-- retrieval failure
-- LLM provider failure
-- grounding failure
+### GET /model/status
 
-Example unsafe response:
+`warm`, `model` (rewrite), `estimated_warmup_seconds`, `answer_model`,
+`answer_model_warm`. `warm` is true only when both models are loaded.
+
+### Error Handling
+
+| Case | What the API does |
+|---|---|
+| Empty question | Validation error (HTTP 422) |
+| Unsafe medical advice request | HTTP 200 with the refusal below |
+| Safety check or reranker failure | The request goes on with the fallback |
+| Answer model failure | HTTP 200, `grounding: error`; the stream also sends `error` |
+| Retrieval failure | `/query` returns a server error; the stream sends `error`, then `final` |
+| Grounding failure | `grounded: false` with the reason in `debug.grounding` |
+
+Example unsafe response (shortened):
 
 ```json
 {
@@ -248,7 +337,11 @@ Example unsafe response:
   "confidence": 0.0,
   "grounded": false,
   "debug": {
-    "route": "unsafe_medical_advice"
+    "route": "unsafe_medical_advice",
+    "safety_source": "nearest_examples",
+    "answer_model": null,
+    "grounding": "refused",
+    "references": []
   }
 }
 ```
@@ -266,6 +359,9 @@ The system follows these principles:
 - citation metadata preserved for traceability
 - user input not stored by default
 - logs minimized and sanitized
+- model reasoning (which quotes paper text) not stored or logged by the app
+- LangSmith tracing off by default; when switched on, it records prompts and outputs,
+  including the whole OCC-RAG output with its reasoning
 
 ### 7.1 Environment Variables
 
@@ -276,13 +372,18 @@ Example:
 ```text
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen3:0.6b
+OLLAMA_ANSWER_MODEL=hf.co/occ-ai/OCC-RAG-0.6B-GGUF:Q4_K_M
 OLLAMA_THINK=false
+OLLAMA_NUM_CTX=8192
 LLM_PROVIDER=ollama
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.5-flash-lite
 QDRANT_URL=http://localhost:6333
 EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 # EMBEDDING_QUERY_PREFIX=   (optional; unset = BGE instruction for BAAI/bge-* models)
+RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
+LANGSMITH_TRACING=false
+LANGSMITH_API_KEY=
 LOG_LEVEL=INFO
 ```
 

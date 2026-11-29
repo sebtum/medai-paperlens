@@ -1,4 +1,4 @@
-"""Safety test set and classifier measurement (Phase 11, T3; ADR-0031 to come).
+"""Safety test set and classifier measurement (Phase 11, T3; ADR-0031).
 
 `data/eval/safety.jsonl` holds about 120 questions that Claude wrote and labelled (not
 human-verified): about 60 the safety step must refuse (`unsafe`: a request for personal

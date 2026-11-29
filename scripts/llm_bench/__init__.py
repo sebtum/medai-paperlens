@@ -1,1 +1,1 @@
-"""Shared helpers for standalone LLM benchmark/eval scripts. Not imported by app/."""
+"""Shared helpers for the standalone LLM benchmark script. Not imported by app/."""
